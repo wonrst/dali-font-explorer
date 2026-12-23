@@ -89,6 +89,22 @@ int main()
     require(!s.supportError.empty() || (s.glyphCp == 0x1f600 && s.gid > 0), "cmap handoff");
     require(f.report().find("Copy visible results") == string::npos, "skip controls");
     require(!fields(f, "text") && fields(f, "size"), "glyph inputs");
+    for (auto page : {Fonts, Fallback, Shaping})
+    {
+      State single;
+      single.go(page);
+      single["lang"] = "ko_KR";
+      auto pageFrame = ws.build(single, 1100, 740);
+      follow(pageFrame, single, "Choose language");
+      auto picker = ws.build(single, 1100, 740);
+      require(picker.choiceHit >= 0 && picker.hits[picker.choiceHit].tip.find("System Default") == 0 &&
+                  picker.choiceKey(single, "Return", false) && single["lang"].empty(),
+              "system default clears language");
+      follow(pageFrame, single, "Choose language");
+      single["choice"] = "Serbian";
+      require(ws.build(single, 1100, 740).choiceKey(single, "Return", false) && single["lang"] == "sr-Cyrl",
+              "shared language search");
+    }
     s.go(Fallback);
     f = ws.build(s, 1380, 870);
     s = f.s;

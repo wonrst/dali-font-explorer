@@ -26,7 +26,7 @@ void Frame::languageField(Rect r, bool sideB)
       {r.x + r.w - 37, r.y, 37, r.h}, "⌄",
       [key](State& v)
       {
-        v.choice = v.page == Shaping ? key : "language";
+        v.choice = key;
         v["choice"].clear();
         v.reset("choice");
       },
@@ -60,7 +60,7 @@ std::vector<Language> languageList()
 {
   using icu::Locale;
   const auto& en = Locale::getEnglish();
-  std::vector<Language> out{{"default", "Omit language", "", "default omit language"}};
+  std::vector<Language> out{{"default", "System Default", "", "system default omit language"}};
   std::set<string> preferred;
   auto add = [&](const string& tag)
   {
@@ -165,11 +165,10 @@ void picker(Frame& f, Rect r)
   const bool multi = key == "languages";
   int side = multi ? std::clamp(r.w / 3, 262, 385) : 0;
   int w = multi ? r.w - side - section : r.w;
-  f.text({x, y, 206, 36},
-         multi            ? "Choose languages"
-         : key == "langB" ? "Language B"
-                          : "Language A",
-         20, fg, true);
+  const char* title = multi ? "Choose languages" : "Choose language";
+  if (f.s.page == Shaping)
+    title = key == "langB" ? "Language B" : "Language A";
+  f.text({x, y, 206, 36}, title, 20, fg, true);
   f.field({x + 212, y, r.w - (multi ? 420 : 316), 36}, "choice", "Search name, code, region or script");
   if (multi)
     f.btn({right - 98, y, 98, 36}, "Apply", apply, true);
@@ -208,7 +207,8 @@ void picker(Frame& f, Rect r)
           {
             v[v.choice] = tag == "default" ? "" : tag;
             v.reset(v.choice);
-            v.first["output"] = v.first["diff"] = 0;
+            if (v.page == Shaping)
+              v.first["output"] = v.first["diff"] = 0;
             v.choice.clear();
             return;
           }
@@ -238,7 +238,8 @@ void picker(Frame& f, Rect r)
   }
   if (!multi)
   {
-    f.text({x, y + h + 5, w - 445, 30}, "Current   " + (f.s[key].empty() ? "Default" : f.s[key]), 13, dim);
+    f.text({x, y + h + 5, w - 445, 30}, "Current   " + (f.s[key].empty() ? "System Default" : f.s[key]), 13,
+           dim);
     f.text({right - 440, y + h + 5, 440, 30},
            "Ctrl+F  Search     ↑ ↓  Navigate     Enter  Select     Esc  Cancel", 13, dim);
     return;
@@ -277,13 +278,13 @@ void presets(Frame& f, Rect r)
   };
   static constexpr auto arabic = "العربية مرحبا", thai = "ภาษาไทย น้ำ", kerning = "AVATAR To WA";
   static const std::vector<Preset> fallback = {
-      {"CJK Regional", cjkSample, "ko-KR,ja-JP,zh-CN,zh-TW,zh-HK"},
-      {"Cyrillic", cyrillicSample, "ru-RU,bg-BG,sr-Cyrl,uk-UA,mk-MK"},
-      {"Latin", "office affinity café Ångström", "en-US,fr-FR,de-DE,tr-TR"},
-      {"Arabic", arabic, "ar,fa-IR,ur-PK"},
-      {"Hebrew", "שָׁלוֹם עוֹלָם", "he,yi,default"},
-      {"Indic", "नमस्ते दुनिया", "hi-IN,mr-IN,ne-NP"},
-      {"Southeast Asian", thai, "th-TH,default"},
+      {"CJK Regional", cjkSample, "default,ko-KR,ja-JP,zh-CN,zh-TW,zh-HK"},
+      {"Cyrillic", cyrillicSample, "default,ru-RU,bg-BG,sr-Cyrl,uk-UA,mk-MK"},
+      {"Latin", "office affinity café Ångström", "default,en-US,fr-FR,de-DE,tr-TR"},
+      {"Arabic", arabic, "default,ar,fa-IR,ur-PK"},
+      {"Hebrew", "שָׁלוֹם עוֹלָם", "default,he,yi"},
+      {"Indic", "नमस्ते दुनिया", "default,hi-IN,mr-IN,ne-NP"},
+      {"Southeast Asian", thai, "default,th-TH"},
       {"Emoji", "👩‍💻 👍🏽 🇰🇷 ❤️‍🔥", "default,en-US,ko-KR,ja-JP"},
       {"Mixed scripts", "Hello 한글 日本語 中文 العربية 😀", "default,en-US,ko-KR,ja-JP,zh-CN,ar"}};
   static const std::vector<Preset> shaping = {

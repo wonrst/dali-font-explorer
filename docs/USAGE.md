@@ -68,9 +68,9 @@ Python 3과 `fc-match`가 있으면 CLI 대조 테스트가 추가됩니다. `hb
 ### 재현하기 좋은 분석 흐름
 
 * **글리프 확인** · Unicode → Characters에서 `U+0041`을 검색하고 **Supporting fonts**를 누릅니다. 원문은 유지되며 현재 Face가 지원하지 않으면 실제 cmap에 문자가 있는 첫 일치 Face로 바뀝니다. **Glyphs**의 우측 이미지를 누르면 확대됩니다. 청록색은 원점과 베이스라인, 분홍색은 가로 advance, 파란색은 bearing과 크기로 그린 상자, 주황색은 실제 윤곽선입니다. **Glyph ID** 모드에서는 검색란에 10진 인덱스를 입력합니다. Unicode 매핑이 없는 글리프도 표시됩니다.
-* **언어 선택** · Fallback → Languages의 **Choose languages**에서 영어 이름, 태그, 지역 또는 문자 체계로 검색합니다. 왼쪽에서 여러 언어를 선택하고 오른쪽에서 순서를 확인하거나 ×로 제거한 뒤 **Apply**로 반영합니다. ↑/↓로 이동하고 Enter로 선택합니다. Ctrl+Enter는 적용, Esc는 취소입니다. ICU 기반 목록은 설치된 폰트의 지원 범위와 무관합니다.
+* **언어 선택** · 각 화면의 **Choose language**와 Fallback → Languages의 **Choose languages**는 같은 목록에서 영어 이름, 태그, 지역 또는 문자 체계로 검색합니다. 첫 항목인 **System Default**를 고르면 단일 언어 입력은 비워지고 비교 목록에는 `default`가 들어갑니다. 여러 언어를 비교할 때는 왼쪽에서 선택하고 오른쪽에서 순서를 확인하거나 ×로 제거한 뒤 **Apply**로 반영합니다. ↑/↓로 이동하고 Enter로 선택합니다. Ctrl+Enter는 적용, Esc는 취소입니다. ICU 기반 목록은 설치된 폰트의 지원 범위와 무관합니다.
 * **직접 입력** · 쉼표로 구분한 태그는 입력한 표기와 중복을 유지합니다. `default`는 언어 속성을 생략합니다. **Reset list**로 기본 목록을 복원합니다. **Ref**로 기준을 바꾸고 비교할 행을 누릅니다. 한쪽을 제거하면 남은 쪽과 다른 첫 행을 사용합니다.
-* **분석 예제** · **Presets**에서 **CJK Regional**을 고르고 **Charset**을 켜 지역별 한자 출력을 비교합니다. 기본값인 **Text + languages**는 예제 텍스트와 표시된 추천 언어 목록을 함께 적용합니다. 직접 입력한 목록을 유지하려면 먼저 **Text only**를 선택합니다. 두 방식 모두 패밀리 별칭과 FontConfig 설정을 유지합니다.
+* **분석 예제** · **Presets**에서 **CJK Regional**을 고르고 **Charset**을 켜 지역별 한자 출력을 비교합니다. 기본값인 **Text + languages**는 예제 텍스트와 `default`로 시작하는 추천 언어 목록을 함께 적용합니다. 직접 입력한 목록을 유지하려면 먼저 **Text only**를 선택합니다. 두 방식 모두 패밀리 별칭과 FontConfig 설정을 유지합니다.
 * **언어 비교** · **Font match**에서 파일과 언어 처리 결과를, **Glyphs**에서 출력 순서와 UTF-8 바이트 범위를 확인합니다. **Candidate order**는 순위 변화를 표시하고 **All ranks**는 전체 목록을 엽니다. 미리보기에는 각 행의 최적 Face 하나만 사용합니다.
 * **테스트 문자열 생성** · Unicode → Builder에서 `1F469 200D 1F4BB`를 추가합니다. 행을 선택해 이동·삭제하거나 전체 문자열을 반복할 수 있습니다. Characters의 **+ Builder**도 현재 문자열 끝에 추가합니다. 내보내기 행을 누르면 원문, U+ 목록, UTF-8/16/32 hex, C++17 Unicode/UTF-8 소스 리터럴, Python 또는 JSON 리터럴이 복사됩니다. **String Inspector → Normalization**은 원문과 NFC, NFD, NFKC, NFKD를 별도로 계산합니다.
 * **셰이핑 예제** · Shaping → **Presets**에서 **Text only**를 선택하면 현재 탭과 A/B 설정을 유지합니다. **Ligature**는 기존 `office AV`를 불러옵니다. **Combining marks**에는 분해형과 조합형, **Emoji sequences**에는 VS15와 VS16이 한 문자열에 함께 들어 있습니다. 혼합 문자도 단일 HarfBuzz 버퍼로 분석합니다.

@@ -468,10 +468,6 @@ void Workspace::choices(Frame& f, Rect r)
                "Medium (100)", "Semi Bold (180)", "Bold (200)",       "Extra Bold (205)", "Black (210)"};
   else if (s.choice == "sample")
     choices = exampleTexts;
-  else
-    choices = {"",      "ko",    "ko-KR", "ko-kr", "ko_KR", "ko_kr", "ja-JP",
-               "zh-CN", "zh-TW", "zh-HK", "en-US", "ar-SA", "hi-IN", "he-IL",
-               "fr-FR", "de-DE", "ru-RU", "uk-UA", "bg-BG", "sr-RS", "mk-MK"};
   auto q = fold(s["choice"]);
   choices.erase(
       std::remove_if(choices.begin(), choices.end(), [&](auto& v) { return fold(v).find(q) == string::npos; }),
@@ -482,12 +478,12 @@ void Workspace::choices(Frame& f, Rect r)
     Rect b{r.x, r.y + 50 + (i - start) * 38, r.w - 10, 37};
     auto t = choices[i];
     f.box(b, panel);
-    f.text({b.x + 14, b.y, b.w - 20, 37}, t.empty() ? "System default" : t, 16);
+    f.text({b.x + 14, b.y, b.w - 20, 37}, t, 16);
     f.hit(
         b,
         [t = catalogChoice && t == options.front() ? string{} : t](State& v)
         {
-          auto k = v.choice == "sample" ? "text" : v.choice == "language" ? "lang" : v.choice;
+          auto k = v.choice == "sample" ? "text" : v.choice;
           if (k == "text")
             v.replaceText(t);
           else

@@ -316,9 +316,20 @@ void run()
   activate(build(), "Cyrillic");
   check(s["text"] == cyrillicSample && s["compare"] == tags, "text-only preset");
   activate(build(), "Presets");
-  activate(build(), "CJK Regional");
-  check(s["text"] == cjkSample && s["compare"] == "ko-KR,ja-JP,zh-CN,zh-TW,zh-HK",
-        "fallback preset applies suggested languages by default");
+  auto presets = build();
+  for (string name : {"CJK Regional", "Cyrillic", "Latin", "Arabic", "Hebrew", "Indic", "Southeast Asian",
+                      "Emoji", "Mixed scripts"})
+  {
+    s = presets.s;
+    activate(presets, name);
+    auto langs = split(s["compare"], ',');
+    check(langs.size() > 1 && langs.front() == "default" &&
+              std::count(langs.begin(), langs.end(), "default") == 1,
+          name + " starts with a single default");
+    if (name == "CJK Regional")
+      check(s["text"] == cjkSample && s["compare"] == "default,ko-KR,ja-JP,zh-CN,zh-TW,zh-HK",
+            "fallback preset applies suggested languages by default");
+  }
   s["compare"] = defaultLanguages;
   s.reset("compare");
   activate(build(), "Choose languages");
