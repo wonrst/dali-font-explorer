@@ -19,7 +19,7 @@ void faceInput(Frame& f, Rect r, const Font& selected, const string& suffix)
   int fields = x + 90;
   if (!suffix.empty())
   {
-    f.field({fields, y, 137, 34}, "langB", "Language B");
+    f.languageField({fields, y, 137, 34}, true);
     fields += 145;
   }
   f.field({fields, y, x + w - 145 - fields, 34}, "features" + suffix, "Features   liga=1,kern=0");
@@ -71,21 +71,29 @@ void target(Frame& f, Rect r, const Font& resolved, const Face& face, const stri
   f.text({r.x, r.y + 25, r.w, 22}, resolved.file, 12, dim);
   f.inspect({r.x, r.y, r.w, 47}, "Analysis face", detail + "\n" + resolved.file + "\n" + face.axisInfo);
 }
-void changeFeature(State& s, const string& feature)
+void changeFeature(string& features, const string& feature, int value = -1)
 {
-  string replacement, others;
-  for (auto& t : split(s["features"], ','))
+  string out;
+  auto tag = hb_tag_from_string(feature.c_str(), -1);
+  int next = 0;
+  for (const auto& t : split(features, ','))
   {
+    // A comparison overrides every range and spelling of its tag only.
+    hb_feature_t parsed;
+    if (value >= 0 && hb_feature_from_string(t.c_str(), -1, &parsed) && parsed.tag == tag)
+      continue;
     if (t == feature + "=0")
-      replacement = feature + "=1";
+      next = 1;
     else if (t == feature + "=1")
-      replacement = "-";
+      next = -1;
     else if (t != feature)
-      others += (others.empty() ? "" : ",") + t;
+      out += (out.empty() ? "" : ",") + t;
   }
-  if (replacement != "-")
-    others += (others.empty() ? "" : ",") + (replacement.empty() ? feature + "=0" : replacement);
-  s["features"] = others;
+  if (value >= 0)
+    next = value;
+  if (next >= 0)
+    out += (out.empty() ? "" : ",") + feature + "=" + to_string(next);
+  features = std::move(out);
 }
 string pairPx(int64_t x, int64_t y)
 {
@@ -225,6 +233,12 @@ void compareShapes(Frame& f, Rect r, const Face& fa, const Shape& a, const Face&
   }
 }
 } // namespace
+void State::compareFeature(const string& tag)
+{
+  changeFeature(input["features"], tag, 1);
+  changeFeature(input["featuresB"], tag, 0);
+}
+
 void Workspace::shaping(Frame& f, Rect r, const Font& font)
 {
   int x = r.x, y = r.y, w = r.w;
@@ -241,7 +255,7 @@ void Workspace::shaping(Frame& f, Rect r, const Font& font)
               v[key + "B"] = v[key];
             v.first["diff"] = 0;
           });
-  f.btn({x + w - 258, y, 125, 33}, "Ligature test", [](State& v) { v.replaceText("office AV"); });
+  f.presetButton({x + w - 258, y, 125, 33});
   f.btn({x + w - 123, y, 123, 33}, "Reset options",
         [](State& v)
         {
@@ -280,7 +294,7 @@ void Workspace::shaping(Frame& f, Rect r, const Font& font)
         if (a == feature + "=0" || a == feature + "=1")
           label = a;
       f.btn(
-          {x + i++ * 82, y, 76, 30}, label, [feature](State& v) { changeFeature(v, feature); },
+          {x + i++ * 82, y, 76, 30}, label, [feature](State& v) { changeFeature(v["features"], feature); },
           label != feature, "Cycle default / off / on");
     }
     f.text({x + 667, y, w - 667, 30}, "One HarfBuzz buffer", 13, dim);
@@ -325,7 +339,11 @@ void Workspace::shaping(Frame& f, Rect r, const Font& font)
     target(f, {x, y, col, 26}, source, fa, "A", "");
     target(f, {x + col + 16, y, col, 26}, other, fb, "B", "B");
     y += 50;
-    compareShapes(f, {x, y, w, r.y + r.h - y}, fa, a, fb, fb.shape(s["text"], b));
+    Rect area{x, y, w, r.y + r.h - y};
+    if (source.sameFace(other) && p.axes == b.axes && key == b.shapeKey())
+      compareShapes(f, area, fa, a, fb, a);
+    else
+      compareShapes(f, area, fa, a, fb, fb.shape(s["text"], b));
   }
   else
   {

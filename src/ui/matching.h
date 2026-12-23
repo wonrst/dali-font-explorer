@@ -47,6 +47,7 @@ string matchKeyFor(const string& path, const Request&);
 string patternReport(const Match&);
 string valueInfo(const PatternValue&);
 string propertyChange(const PatternValues&, const PatternValues&);
+void languageChoices(Frame&, Rect);
 void pipeline(Frame&, Rect, const Match&);
 void reportButton(Frame&, Rect);
 } // namespace explorer

@@ -44,6 +44,8 @@ enum StringSection
   Runs,
   Normalization
 };
+inline constexpr auto cjkSample = "骨 直 令 返 海 道";
+inline constexpr auto cyrillicSample = "б в г д ж з и й к л п т ц ш щ ю";
 inline constexpr auto defaultLanguages = "default,ko-KR,ja-JP,zh-CN,zh-TW,zh-HK,en-US";
 enum class ComparisonView
 {
@@ -77,6 +79,8 @@ struct State
   std::shared_ptr<const string> previousText;
   unsigned foreground = 0x202b41, background = 0xffffff;
   void replaceText(const string&);
+  void setLanguages(string value);
+  void compareFeature(const string& tag);
   bool pinned(const string& side = {})
   {
     return !(*this)["path" + side].empty() || !(*this)["index" + side].empty();
@@ -175,6 +179,10 @@ struct Frame
   std::vector<Field> fields;
   std::vector<std::pair<Rect, std::shared_ptr<const Image>>> images;
   std::vector<Hit> hits;
+  int choiceHit = -1;
+  void presetButton(Rect);
+  void languageField(Rect, bool sideB = false);
+  bool choiceKey(State&, const string& key, bool ctrl) const;
   std::vector<Scroll> scrolls;
   string report() const;
   string conditions;

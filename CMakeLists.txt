@@ -50,7 +50,7 @@ if(HAVE_FT_COLRV1)
 endif()
 
 add_library(workspace src/ui/theme.cpp src/ui/workspace.cpp src/ui/fonts.cpp
-  src/ui/fallback.cpp src/ui/pipeline.cpp src/ui/comparison.cpp src/ui/characters.cpp
+  src/ui/fallback.cpp src/ui/languages.cpp src/ui/pipeline.cpp src/ui/comparison.cpp src/ui/characters.cpp
   src/ui/sequences.cpp src/ui/sequence-analysis.cpp
   src/ui/shaping.cpp)
 target_link_libraries(workspace PUBLIC explorer)

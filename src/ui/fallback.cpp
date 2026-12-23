@@ -112,14 +112,24 @@ void Workspace::fallback(Frame& f, Rect r)
                   (req.charset ? "on" : "off") + "   Trim " + (req.trim ? "on" : "off") + "\n";
   if (t == 3)
   {
-    f.field({x, y, w - 265, 35}, "compare", "Language tags separated by commas");
-    f.btn({x + w - 256, y, 119, 35}, "Reset list",
+    int right = x + w;
+    f.field({x, y, w - 380, 35}, "compare", "Language tags separated by commas");
+    f.btn({right - 372, y, 156, 35}, "Choose languages",
+          [](State& v)
+          {
+            v.choice = "languages";
+            v["languageDraft"] = v["compare"];
+            v["choice"].clear();
+            v.reset("choice");
+            v.first["selectedTags"] = 0;
+          });
+    f.btn({right - 208, y, 98, 35}, "Reset list",
           [](State& v)
           {
             v["compare"] = defaultLanguages;
             v.reset("compare");
           });
-    f.btn({x + w - 130, y, 130, 35}, "CJK sample", [](State& v) { v.replaceText("骨 直 令 返 海 道"); });
+    f.presetButton({right - 102, y, 102, 35});
     compare(f, {x, y + 43, w, h - 43}, std::move(req), false);
     return;
   }

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Bowon Ryu
 // SPDX-License-Identifier: Apache-2.0
 
-#include "workspace.h"
+#include "matching.h"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -17,8 +17,9 @@ const std::vector<string> exampleTexts = {"The quick brown fox jumps over the la
                                           "abcdefghijklmnopqrstuvwxyz",
                                           "0123456789",
                                           "안녕하세요. 반갑습니다.",
-                                          "骨 直 令 返 海 道",
+                                          cjkSample,
                                           "こんにちは。",
+                                          cyrillicSample,
                                           "مرحبا بالعالم",
                                           "😀 ❤️ 👨‍👩‍👧‍👦 🇰🇷",
                                           "Hello 안녕하세요 骨 こんにちは مرحبا 😀",
@@ -86,7 +87,7 @@ void State::reset(const string& key)
     langRow = 1;
   }
   else if (key == "choice")
-    first["choice"] = 0;
+    first["choice"] = first["choiceCursor"] = 0;
   else if (key == "rules")
     first["files"] = first["xml"] = 0;
   else if (key.rfind("emoji", 0) == 0)
@@ -443,6 +444,9 @@ FcConfig* Workspace::current(const State& s)
 void Workspace::choices(Frame& f, Rect r)
 {
   auto& s = f.s;
+  if (s.choice == "languages" || s.choice == "lang" || s.choice == "langB" || s.choice == "presets" ||
+      s.choice == "presetPair")
+    return languageChoices(f, r);
   bool family = s.choice == "family";
   auto options = emojiOptions(s.choice);
   bool catalogChoice = !options.empty();
@@ -465,8 +469,9 @@ void Workspace::choices(Frame& f, Rect r)
   else if (s.choice == "sample")
     choices = exampleTexts;
   else
-    choices = {"",      "ko",    "ko-KR", "ko-kr", "ko_KR", "ko_kr", "ja-JP", "zh-CN",
-               "zh-TW", "zh-HK", "en-US", "ar-SA", "hi-IN", "he-IL", "fr-FR", "de-DE"};
+    choices = {"",      "ko",    "ko-KR", "ko-kr", "ko_KR", "ko_kr", "ja-JP",
+               "zh-CN", "zh-TW", "zh-HK", "en-US", "ar-SA", "hi-IN", "he-IL",
+               "fr-FR", "de-DE", "ru-RU", "uk-UA", "bg-BG", "sr-RS", "mk-MK"};
   auto q = fold(s["choice"]);
   choices.erase(
       std::remove_if(choices.begin(), choices.end(), [&](auto& v) { return fold(v).find(q) == string::npos; }),
@@ -567,16 +572,7 @@ void sharedInputs(Frame& f, Rect& body)
   if (language)
   {
     int left = text ? right - 145 : end + 96;
-    f.field({left, line, 105, 36}, "lang", "Language");
-    f.btn(
-        {left + 108, line, 37, 36}, "⌄",
-        [](State& v)
-        {
-          v.choice = "language";
-          v["choice"].clear();
-          v.first["choice"] = 0;
-        },
-        false, "Choose language");
+    f.languageField({left, line, 145, 36});
   }
 }
 } // namespace
@@ -604,6 +600,8 @@ Frame Workspace::build(State state, int width, int height)
   {
     s.notice = e.what();
   }
+  if (s.choice != "languages")
+    s.input.erase("languageDraft");
   f.type = type;
   if (s.fontId.empty() && !catalog.fonts.empty())
   {

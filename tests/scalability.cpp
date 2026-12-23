@@ -286,9 +286,49 @@ void run()
             report.s.details.find("FcFontSort candidates") != string::npos,
         "full comparison report");
   s.details.clear();
+  auto activate = [&](const Frame& frame, const string& tip)
+  {
+    auto hit = std::find_if(frame.hits.begin(), frame.hits.end(), [&](auto& h) { return h.tip == tip; });
+    check(hit != frame.hits.end(), "missing control " + tip);
+    hit->action(s);
+  };
+  const string manual = "x-demo,ko-KR,ko_KR,ko_kr,default,ko-KR";
+  s.setLanguages(manual);
+  activate(build(), "Choose languages");
+  check(s.reference == 2 && s.langRow == 1, "keep reference and target on insertion");
+  calls = profile::stats.hbCalls;
+  s["choice"] = "Serbian";
+  s.reset("choice");
+  check(build().choiceKey(s, "Return", false), "toggle first search result");
+  auto draft = build();
+  check(s["compare"] == manual && s["languageDraft"] == manual + ",sr-Cyrl" && profile::stats.hbCalls == calls,
+        "picker defers analysis and preserves custom and repeated tags");
+  activate(draft, "Apply");
+  check(s["compare"] == manual + ",sr-Cyrl", "apply in selection order");
+  activate(build(), "Choose languages");
+  activate(build(), "Remove ko_KR");
+  activate(build(), "Apply");
+  check(s["compare"] == "x-demo,ko-KR,ko_kr,default,ko-KR,sr-Cyrl" && s.reference == 0 && s.langRow == 1,
+        "removed reference falls back to a different row");
+  auto tags = s["compare"];
+  activate(build(), "Presets");
+  activate(build(), "Text only");
+  activate(build(), "Cyrillic");
+  check(s["text"] == cyrillicSample && s["compare"] == tags, "text-only preset");
+  activate(build(), "Presets");
+  activate(build(), "CJK Regional");
+  check(s["text"] == cjkSample && s["compare"] == "ko-KR,ja-JP,zh-CN,zh-TW,zh-HK",
+        "fallback preset applies suggested languages by default");
   s["compare"] = defaultLanguages;
   s.reset("compare");
+  activate(build(), "Choose languages");
+  calls = profile::stats.hbCalls;
+  s["choice"] = "Bengali";
+  s.reset("choice");
+  check(build().choiceHit >= 0, "Unicode script alias for Bangla");
+  activate(build(), "Cancel");
   build();
+  check(calls == profile::stats.hbCalls, "cancel reuses visible comparisons across cache eviction");
   check(w.comparisons.size() <= 12 && w.comparisonBytes <= 12 * 1024 * 1024, "match budget");
   s.go(Configuration, 2);
   char path[] = "/tmp/explorer-test-XXXXXX";

@@ -154,10 +154,15 @@ std::shared_ptr<Workspace::Comparison> Workspace::evaluate(const Request& req, c
   constexpr size_t limit = 12 * 1024 * 1024;
   if (c.bytes <= limit && c.error.empty() && (!c.preview || !c.preview->retryable()))
   {
-    if (comparisons.size() >= 12 || comparisonBytes + c.bytes > limit)
+    // Keep rows already held by this frame so closing a picker can reuse them.
+    while (comparisons.size() >= 12 || comparisonBytes + c.bytes > limit)
     {
-      comparisons.clear();
-      comparisonBytes = 0;
+      auto unused = std::find_if(comparisons.begin(), comparisons.end(),
+                                 [](const auto& entry) { return entry.second.use_count() == 1; });
+      if (unused == comparisons.end())
+        return result;
+      comparisonBytes -= unused->second->bytes;
+      comparisons.erase(unused);
     }
     comparisons.emplace(std::move(key), result);
     comparisonBytes += c.bytes;

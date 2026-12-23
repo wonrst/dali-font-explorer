@@ -114,6 +114,43 @@ int main()
     require(s["features"] == s["featuresB"] && s["lang"] == s["langB"] && comparison.images.size() == 2 &&
                 comparison.images[0].second->data == comparison.images[1].second->data,
             "copy A to B");
+    {
+      auto saved = s;
+      s["features"] = "kern=1,liga[1:3]=0,clig=0";
+      s["featuresB"] = "-liga,mark=0";
+      s["langB"] = "ko_kr";
+      auto click = [&](const string& name)
+      {
+        auto menu = ws.build(s, 1100, 740);
+        s = menu.s;
+        follow(menu, s, name);
+      };
+      click("Presets");
+      auto calls = profile::stats.hbCalls;
+      click("Combining marks");
+      require(profile::stats.hbCalls == calls && s["text"] == "a\u0301 e\u0308 n\u0303    á ë ñ" &&
+                  s["featuresB"] == "-liga,mark=0" && s["langB"] == "ko_kr" && s.tab[Shaping] == 1,
+              "text-only sample keeps comparison options and NFD");
+      click("Presets");
+      click("Compare A / B");
+      click("Ligature");
+      require(s["features"] == "kern=1,clig=0,liga=1" && s["featuresB"] == "mark=0,liga=0" &&
+                  s["langB"] == "ko_kr",
+              "replace only the requested feature");
+      click("Presets");
+      click("Compare A / B");
+      click("Cyrillic regional");
+      require(s["lang"] == "ru-RU" && s["langB"] == "bg-BG" && s["featuresB"] == "mark=0,liga=0" &&
+                  s["direction"] == "ltr" && s["compare"] == saved["compare"],
+              "language-only A/B options");
+      click("Choose language B");
+      s["choice"] = "Serbian";
+      auto picker = ws.build(s, 1100, 740);
+      require(picker.choiceKey(s, "Return", false) && s.choice.empty() && s["langB"] == "sr-Cyrl" &&
+                  s["lang"] == "ru-RU",
+              "one language per side");
+      s = saved;
+    }
     s["axes"] = "wght=550";
     follow(comparison, s, "Use the currently selected face even after changing fonts");
     require(s.pinned() && s["pinAxes"] == "wght=550", "pin axes");

@@ -176,6 +176,7 @@ class App : public ConnectionTracker
   Timer timer;
   State state;
   Frame frame{};
+  std::unique_ptr<Frame> underChooser;
   Worker worker;
   float scale = 1;
   int width = 0, height = 0, mx = 0, my = 0;
@@ -769,13 +770,38 @@ void main(){
       timer.Start();
     return true;
   }
+  // A dismissed chooser can reveal the original Shaping view without
+  // rebuilding the uncached B side. Discard it on any change to the request.
+  bool resumeShaping()
+  {
+    auto previous = std::move(underChooser);
+    auto& s = previous->s;
+    s["choice"] = state["choice"];
+    if (state.page != Shaping || state.tab != s.tab || state.input != s.input || state.toggles != s.toggles ||
+        state.fontId != s.fontId || state.refresh != s.refresh || state.zoom != s.zoom ||
+        previous->w != round(width / scale) || previous->h != round(height / scale) ||
+        state.first["diff"] != s.first["diff"] || state.first["output"] != s.first["output"])
+      return false;
+    if (waiting)
+      worker.cancel();
+    waiting = false;
+    auto old = std::move(frame);
+    frame = std::move(*previous);
+    frame.s = state;
+    frame.stats = {};
+    frame.elapsed = 0;
+    draw(old);
+    return true;
+  }
   void submit()
   {
     state.zoom = std::min({state.zoom, std::max(80, width * 100 / 1100), std::max(80, height * 100 / 740)});
     scale = std::min({state.zoom / 100.f, width / 1100.f, height / 740.f});
     submitted = Clock::now();
-    worker.request(state, round(width / scale), round(height / scale));
     submitAt.reset();
+    if (underChooser && state.choice.empty() && resumeShaping())
+      return;
+    worker.request(state, round(width / scale), round(height / scale));
     waiting = true;
   }
   void receive()
@@ -795,6 +821,9 @@ void main(){
       else
         state = frame.s;
       draw(old);
+      if (state.page == Shaping && !state.choice.empty() && old.s.page == Shaping && old.s.choice.empty() &&
+          old.s.details.empty() && old.s.notice.empty())
+        underChooser = std::make_unique<Frame>(std::move(old));
       if (moreScroll)
       {
         moreScroll = false;
@@ -881,9 +910,14 @@ void main(){
         auto value = a ? a.GetText() : InputField::DownCast(v).GetText();
         if (state[key].find('\0') != string::npos || state[key] == value.CStr())
           return;
-        state[key] = value.CStr();
+        if (key == "compare")
+          state.setLanguages(value.CStr());
+        else
+        {
+          state[key] = value.CStr();
+          state.reset(key);
+        }
         state.notice.clear();
-        state.reset(key);
         schedule(state.inputDelay(key));
         return;
       }
@@ -1140,6 +1174,13 @@ void main(){
             InputField::DownCast(view).SelectWholeText();
         }
       }
+      return true;
+    }
+    if (frame.choiceKey(state, k, ctrl))
+    {
+      if (state.choice.empty())
+        fm.ClearFocus(win);
+      schedule();
       return true;
     }
     // Let InputField and InputEditor own selection, cut and asynchronous paste.
