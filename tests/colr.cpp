@@ -19,7 +19,11 @@ int main(int argc, char** argv)
   cache.missingSvgHooks = true; // A previous SVG-only glyph failed on this face.
   for (auto text : {"😀", "🇪🇨", "🪂"})
   {
-    auto shape = face.shape(text, {});
+    SequenceScan::Preview preview;
+    preview.text = text;
+    auto points = decode(text);
+    SequenceScan{}.preview(preview, face, {}, 100, 80, &points);
+    const auto& shape = preview.shape;
     if (shape.glyphs.size() != 1 || shape.missing)
     {
       std::cerr << "Expected a single glyph for " << text << '\n';
@@ -30,8 +34,8 @@ int main(int argc, char** argv)
     cache.glyphs.push_back(EmojiThumbnails::unknown);
     auto thumb = cache.get(index, text);
     auto strike = glyphImage(face, gid, 300, 200, {}, true);
-    if (!thumb || !thumb->colr || cache.get(index, text) != thumb || !strike.colr ||
-        !render(face, shape, 100, 80, {}).colr)
+    if (!thumb || !thumb->colr || cache.get(index, text) != thumb || !strike.colr || !preview.image->colr ||
+        preview.raster.size() != 1)
     {
       std::cerr << "GID " << gid << " failed to use COLRv1. " << strike.issue() << '\n';
       return 1;
@@ -54,8 +58,10 @@ int main(int argc, char** argv)
         top |= y == 0;
         bottom |= y == strike.h - 1;
       }
+    const auto& ink = preview.raster.front();
     auto& g = *strike.inspection;
-    if (!color || !left || !right || !top || !bottom || g.advance != shape.glyphs.front().ax / 64.f ||
+    if (ink.width != strike.w || ink.height != strike.h || ink.left != g.left || ink.top != -g.top || !color ||
+        !left || !right || !top || !bottom || g.advance != shape.glyphs.front().ax / 64.f ||
         g.bearingX != g.left || g.bearingY != g.top || g.boxWidth != strike.w || g.boxHeight != strike.h)
     {
       std::cerr << "Unexpected color, bounds or metrics for GID " << gid << '\n';

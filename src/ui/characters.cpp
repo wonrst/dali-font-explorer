@@ -487,6 +487,8 @@ void Workspace::emojiGrid(Frame& f, Rect r, const Params* raw)
                         canvas->data.begin() + ((raw ? 8 : 17) + k) * canvas->w + left +
                             (cell.w - image->w) / 2);
         }
+        if (raw)
+          old.rendering.push_back(image->status);
         retry |= raw ? image->retryable() : cache.glyphs[i] == EmojiThumbnails::unknown;
       }
       if (raw)
@@ -494,8 +496,21 @@ void Workspace::emojiGrid(Frame& f, Rect r, const Params* raw)
         auto status = scan.results[i];
         const char* shortNames[] = {"Single", "Multiple", "Missing", "Unclear"};
         string label = shortNames[int(status)];
-        if (status == SequenceStatus::Missing && parseCode(e.text) >= 0)
-          label = code(parseCode(e.text));
+        auto raster = old.rendering[j - begin];
+        if (raster != RasterStatus::Ready)
+        {
+          string issue = "Raster error";
+          if (raster == RasterStatus::Empty)
+          {
+            int cp = status == SequenceStatus::Missing ? parseCode(e.text) : -1;
+            issue = cp >= 0 ? code(cp) : "Empty";
+          }
+          else if (raster == RasterStatus::MissingSvgHooks)
+            issue = "SVG off";
+          else if (raster == RasterStatus::UnsupportedPaint)
+            issue = "Paint off";
+          f.text({cell.x, cell.y + 12, cell.w, 24}, issue, 11, warning, false, true);
+        }
         f.text({cell.x, cell.y + 46, cell.w, 20}, label, 11, status == SequenceStatus::Missing ? warning : dim,
                false, true);
       }
@@ -527,7 +542,11 @@ void Workspace::emojiGrid(Frame& f, Rect r, const Params* raw)
       // An all-Label row needs only a solid backdrop, regardless of viewport width.
       pixels = canvas ? std::move(canvas) : std::make_shared<Image>(1, 1, panel, true);
       if (!retry)
-        old = {begin, r.w, pixels};
+      {
+        old.first = begin;
+        old.width = r.w;
+        old.pixels = pixels;
+      }
     }
     f.images[firstImage + slot] = {{r.x, r.y + row * 74, r.w - 8, 74}, pixels};
   }

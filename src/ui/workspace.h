@@ -243,6 +243,7 @@ struct SequenceScan
 {
   string key;
   std::vector<SequenceStatus> results;
+  std::vector<unsigned> singleGids; // Fully-qualified entries, indexed by catalog position.
   using Counts = std::array<int, 4>;
   std::map<string, Counts> versions;
   void analyze(Face& face, const Params& params);
@@ -251,8 +252,9 @@ struct SequenceScan
     Shape shape;
     std::vector<GlyphRaster> raster;
     std::shared_ptr<const Image> image;
-    string text;
+    string text, observation, evidence;
   };
+  void preview(Preview&, Face&, const Params&, int w, int h, const std::vector<Point>* compare) const;
   std::vector<Preview> previews;
   unsigned foreground = 0;
 };
@@ -322,6 +324,7 @@ struct Workspace
   {
     int first = -1, width = 0;
     std::weak_ptr<const Image> pixels;
+    std::vector<RasterStatus> rendering; // Visible raw tiles only.
   };
   std::vector<EmojiRow> emojiRows;
   void filterEmoji(State&, bool raw);

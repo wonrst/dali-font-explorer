@@ -83,6 +83,8 @@ struct GlyphRaster
 {
   RasterStatus status;
   bool color, colr;
+  // Non-transparent pixels relative to the glyph origin, before preview scaling (Y down).
+  int left = 0, top = 0, width = 0, height = 0;
 };
 struct Image
 {

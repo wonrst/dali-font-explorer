@@ -3,61 +3,13 @@
 
 #include "workspace.h"
 #include <algorithm>
-#include <cmath>
 #include <numeric>
 #include <stdexcept>
 #include <unicode/uchar.h>
+#include FT_TRUETYPE_TABLES_H
 
 namespace explorer
 {
-const char* statusName(SequenceStatus status)
-{
-  constexpr const char* names[] = {"Single glyph", "Multiple glyphs", "Missing", "Indeterminate"};
-  return names[int(status)];
-}
-
-SequenceStatus sequenceStatus(const Shape& shape, const string& text)
-{
-  // Keep the actual HB run intact. A hidden space or zero-width .notdef in
-  // a run with default ignorables is not evidence of a missing component.
-  int advancing = 0;
-  for (auto& g : shape.glyphs)
-    if (g.ax || g.ay)
-    {
-      if (!g.id)
-        return SequenceStatus::Missing;
-      ++advancing;
-    }
-  if (shape.missing || (advancing == 1 && shape.glyphs.size() > 1))
-    for (auto p : decode(text))
-      if (u_hasBinaryProperty(p.cp, UCHAR_DEFAULT_IGNORABLE_CODE_POINT))
-        return SequenceStatus::Indeterminate;
-  if (shape.missing)
-    return SequenceStatus::Missing;
-  if (!advancing)
-    return SequenceStatus::Indeterminate;
-  return shape.glyphs.size() == 1 ? SequenceStatus::Single : SequenceStatus::Multiple;
-}
-
-void SequenceScan::analyze(Face& face, const Params& params)
-{
-  // One byte per spelling. Publish atomically so cancellation cannot mix faces.
-  SequenceScan next;
-  next.key = params.shapeKey();
-  next.results.reserve(emojiCount());
-  for (int i = 0; i < emojiCount(); ++i)
-  {
-    if (!(i % 32))
-      profile::checkpoint();
-    auto e = emojiAt(i);
-    auto status = sequenceStatus(face.shape(e.text, params), e.text);
-    next.results.push_back(status);
-    if (e.qualified())
-      ++next.versions[e.version][int(status)];
-  }
-  *this = std::move(next);
-}
-
 std::vector<string> emojiOptions(const string& key)
 {
   if (key == "seqGroup" || key == "emojiGroup" || key == "seqVersion" || key == "emojiVersion")
@@ -102,7 +54,7 @@ int total(const SequenceScan::Counts& counts)
 void byVersion(Frame& f, Rect r, const SequenceScan& scan)
 {
   int x = r.x, y = r.y, w = r.w;
-  f.text({x, y, w, 28}, "Fully-qualified only   ·   Select a version to browse its sequences", 14, dim);
+  f.text({x, y, w, 28}, "Fully-qualified additions per release   ·   Select a row to browse", 14, dim);
   f.text({x, y + 28, w, 25}, "Counts describe HarfBuzz output. A single glyph can be a placeholder.", 13, dim);
   int width = (w - 12) / 6;
   const char* titles[] = {"Emoji", "Total", "Single", "Multiple", "Missing", "Unclear"};
@@ -136,18 +88,7 @@ void byVersion(Frame& f, Rect r, const SequenceScan& scan)
   }
 }
 
-Image rawImage(Face& face, const Shape& shape, int w, int h, unsigned color,
-               std::vector<GlyphRaster>* output = nullptr)
-{
-  double length = std::abs(shape.x / 64.);
-  double fit = (w - 6) / std::max(1., length);
-  int target = std::max(1, int(std::min(double(h), face.pixels() * fit)));
-  int left = std::max(1, int((w - shape.x / 64. * previewScale(face, h, target)) / 2));
-  return render(face, shape, w, h, {panel, color, output != nullptr, false, false, false, true}, target, 1,
-                left, output);
-}
-
-string rasterLabel(GlyphRaster item)
+string rasterLabel(const GlyphRaster& item)
 {
   switch (item.status)
   {
@@ -172,7 +113,7 @@ using Preview = SequenceScan::Preview;
 string rendering(const Preview& p)
 {
   bool color = false, mono = false;
-  for (auto item : p.raster)
+  for (const auto& item : p.raster)
     if (item.status == RasterStatus::Ready)
       (item.color ? color : mono) = true;
     else if (item.status != RasterStatus::Empty)
@@ -194,9 +135,39 @@ string uvs(FT_Face face, int cp, int selector)
 {
   int status = FT_Face_GetCharVariantIsDefault(face, cp, selector);
   if (status < 0)
-    return "No UVS";
+  {
+    for (int i = 0; i < face->num_charmaps; ++i)
+      if (FT_Get_CMap_Format(face->charmaps[i]) == 14)
+        return "No UVS";
+    return "No cmap 14";
+  }
   return string(status ? "Default" : "Non-default") + " #" +
          to_string(FT_Face_GetCharVariantIndex(face, cp, selector));
+}
+
+string inkBounds(const GlyphRaster& r)
+{
+  if (!r.width)
+    return {};
+  return " ink(" + to_string(r.left) + "," + to_string(r.top) + ") " + to_string(r.width) + "×" +
+         to_string(r.height);
+}
+
+// Compare only rendered glyph IDs. Preserve every HarfBuzz output in the inspector.
+string visibleIds(const Preview& p)
+{
+  string result;
+  if (p.shape.missing || p.raster.size() != p.shape.glyphs.size())
+    return {};
+  for (size_t i = 0; i < p.raster.size(); ++i)
+  {
+    const auto& g = p.shape.glyphs[i];
+    if (p.raster[i].status == RasterStatus::Ready)
+      result += "#" + to_string(g.id);
+    else if (p.raster[i].status != RasterStatus::Empty || g.ax || g.ay)
+      return {};
+  }
+  return result;
 }
 
 string role(int cp)
@@ -235,11 +206,12 @@ void glyphLink(Frame& f, Rect rect, unsigned id)
 void glyphRows(Rows& rows, const Preview& p, size_t i)
 {
   const auto& g = p.shape.glyphs[i];
-  auto pair = [](int x, int y) { return number(x / 64., 4) + ", " + number(y / 64., 4); };
+  auto pair = [](int x, int y) { return number(x / 64., 4) + "," + number(y / 64., 4); };
   string format = i < p.raster.size() ? rasterLabel(p.raster[i]) : "Not rendered";
+  string bounds = i < p.raster.size() ? inkBounds(p.raster[i]) : "";
   rows.emplace_back("GID " + to_string(g.id),
                     string(g.id ? "" : "Missing   ·   ") + format + "   ·   byte " + to_string(g.cluster));
-  rows.emplace_back("Position", "adv (" + pair(g.ax, g.ay) + ")   offset (" + pair(g.dx, g.dy) + ") px");
+  rows.emplace_back("Position", "adv(" + pair(g.ax, g.ay) + ") off(" + pair(g.dx, g.dy) + ") px" + bounds);
 }
 
 // Only the selected run and, where relevant, its base/VS15/VS16 comparison.
@@ -266,7 +238,7 @@ void inspector(Frame& f, Rect r, const Font& font, Face& face, const Params& par
   int n = variation ? 3 : 1, width = w / n;
   int height = std::clamp(r.h / 5, 50, 124);
   if (variation)
-    height = std::max(32, std::min(height, r.h - 244));
+    height = std::max(32, std::min(height, r.h - 262));
   if (int(previews.size()) != n || previews[selectedVariant].text != text ||
       previews.front().image->w != width - 4 || previews.front().image->h != height ||
       std::any_of(previews.begin(), previews.end(), [](const Preview& a) { return a.image->retryable(); }))
@@ -276,8 +248,7 @@ void inspector(Frame& f, Rect r, const Font& font, Face& face, const Params& par
     {
       auto& p = next[j];
       p.text = variation ? utf8(baseCp) + (j ? utf8(0xfe0d + j) : "") : text;
-      p.shape = face.shape(p.text, params);
-      p.image = std::make_shared<Image>(rawImage(face, p.shape, width - 4, height, f.s.foreground, &p.raster));
+      scan.preview(p, face, params, width - 4, height, variation ? nullptr : &points);
     }
     previews = std::move(next);
   }
@@ -298,6 +269,7 @@ void inspector(Frame& f, Rect r, const Font& font, Face& face, const Params& par
   f.text({x, y, w, 23}, codes, 13, blue);
   f.inspect({x, y, w, 23}, "Input", codes);
   y += 26;
+  auto base = variation ? visibleIds(previews.front()) : string();
   for (int j = 0; j < n; ++j)
   {
     auto& a = previews[j];
@@ -306,15 +278,26 @@ void inspector(Frame& f, Rect r, const Font& font, Face& face, const Params& par
     if (variation)
     {
       string label = j ? "VS" + to_string(14 + j) : "Base";
-      auto mapping = j ? uvs(face.get(), baseCp, 0xfe0d + j) : "Base cmap";
-      string desc = label + "   " + ids(a.shape);
+      auto mapping =
+          j ? uvs(face.get(), baseCp, 0xfe0d + j) : "cmap #" + to_string(FT_Get_Char_Index(face.get(), baseCp));
+      auto gids = ids(a.shape), format = rendering(a);
+      string desc = label + "   " + gids;
       f.text({left, y + height, width - 4, 21}, desc, 12, j == selectedVariant ? accent : fg, true, true);
       f.text({left, y + height + 21, width - 4, 19}, mapping, 11, dim, false, true);
-      f.text({left, y + height + 40, width - 4, 19}, rendering(a), 11, dim, false, true);
-      auto line = desc + "   ·   " + mapping + "   ·   " + rendering(a);
+      f.text({left, y + height + 40, width - 4, 19}, format, 11, dim, false, true);
+      auto visible = j ? visibleIds(a) : base;
+      string change = j == 0                            ? "Visible GIDs"
+                      : base.empty() || visible.empty() ? "Unclear"
+                      : visible == base                 ? "Same as base"
+                                                        : "Different";
+      f.text({left, y + height + 59, width - 4, 18}, change, 11, dim, false, true);
+      auto line = gids + "   ·   " + mapping + "   ·   " + format + "   ·   " + change + "   ·   advance (" +
+                  number(a.shape.x / 64., 4) + ", " + number(a.shape.y / 64., 4) + ") px";
+      for (const auto& glyph : a.raster)
+        line += inkBounds(glyph);
       info.emplace_back(label, line);
       f.hit(
-          {left, y, width - 4, height + 59},
+          {left, y, width - 4, height + 77},
           [t = a.text](State& v)
           {
             v["seqCustom"] = sequence(t);
@@ -324,11 +307,20 @@ void inspector(Frame& f, Rect r, const Font& font, Face& face, const Params& par
           line);
     }
   }
-  y += height + (variation ? 62 : 4);
+  y += height + (variation ? 80 : 4);
   string glyphCount = shape.glyphs.size() == 1 ? "" : " (" + to_string(shape.glyphs.size()) + ")";
   f.text({x, y, w, 26}, status + glyphCount + "    ·    " + rendering(p), 14,
          shape.missing || p.image->status != RasterStatus::Ready ? warning : accent, true);
   y += 30;
+  if (!p.observation.empty())
+  {
+    f.text({x, y, w, 23}, p.observation, 13, fg, true);
+    f.inspect({x, y, w, 23}, p.observation, p.evidence.empty() ? p.observation : p.evidence);
+    info.emplace_back("Observation", p.observation);
+    if (!p.evidence.empty())
+      info.emplace_back("Evidence", p.evidence);
+    y += 24;
+  }
   if (e)
   {
     auto meta = e->summary();
@@ -357,7 +349,8 @@ void inspector(Frame& f, Rect r, const Font& font, Face& face, const Params& par
   for (auto point : points)
   {
     string kind = role(point.cp);
-    rows.emplace_back(code(point.cp), (kind.empty() ? "" : kind + "   ·   ") + name(point.cp));
+    auto character = u_isdefined(point.cp) ? name(point.cp) : "Unassigned in ICU Unicode " + unicodeVersion();
+    rows.emplace_back(code(point.cp), (kind.empty() ? "" : kind + "   ·   ") + character);
   }
   if (e)
     rows.emplace_back("Group", string(e->group) + " / " + e->subgroup);
@@ -366,14 +359,14 @@ void inspector(Frame& f, Rect r, const Font& font, Face& face, const Params& par
                                 (params.axes.empty() ? "Default axes" : params.axes));
   rows.emplace_back("Run", shape.script + "   ·   " + shape.language + "   ·   " + shape.direction);
   rows.emplace_back("Features", params.features.empty() ? "HarfBuzz defaults" : params.features);
+  rows.emplace_back("Ink", "Glyph-relative x, y (down), width × height in unscaled pixels");
   rows.emplace_back("Clusters", "UTF-8 bytes   ·   level " + to_string(params.level));
   rows.emplace_back("Ignorables", "HarfBuzz default handling");
   rows.emplace_back("ICU", "Unicode " + unicodeVersion() + " character names");
   rows.emplace_back("Interpretation", "Glyph count alone cannot establish emoji support.");
   if (variation)
     rows.emplace_back(
-        "UVS",
-        "No UVS means no explicit cmap entry. Matching output alone cannot prove a selector was ignored.");
+        "UVS", "No UVS means no explicit entry in cmap 14. Matching GIDs cannot prove a selector was ignored.");
   string report = title + "\n" + flatten(info) + flatten(rows);
   f.conditions += report + "\n";
   f.btn(
@@ -402,12 +395,6 @@ void inspector(Frame& f, Rect r, const Font& font, Face& face, const Params& par
   }
 }
 } // namespace
-
-Image sequenceTile(Face& face, const Params& params, const string& text, unsigned color)
-{
-  auto shape = face.shape(text, params);
-  return rawImage(face, shape, EmojiThumbnails::width, EmojiThumbnails::height, color);
-}
 
 void Workspace::sequences(Frame& f, Rect r, const Font& font, Face& face)
 {
@@ -483,8 +470,10 @@ void Workspace::sequences(Frame& f, Rect r, const Font& font, Face& face)
                                  [&] { return sequenceTile(face, params, e.text, s.foreground); });
       f.images.push_back({{x + 5, row.y + 7, 44, 36}, image});
       f.text({x + 56, row.y, left - 72, 26}, e.name, 13, fg, true);
-      f.text({x + 56, row.y + 24, left - 72, 24},
-             string(statusName(scan.results[i])) + "    " + sequence(e.text), 12, dim);
+      string result = statusName(scan.results[i]);
+      if (image->status != RasterStatus::Ready)
+        result += " · " + rasterLabel({image->status, false, false});
+      f.text({x + 56, row.y + 24, left - 72, 24}, result + "    " + sequence(e.text), 12, dim);
       f.hit(
           row,
           [i](State& v)

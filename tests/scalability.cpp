@@ -166,6 +166,10 @@ void run()
   auto sequences = build();
   check(w.scan.results.size() == size_t(emojiCount()) && w.emojiHits.size() == 19,
         "independent version filter");
+  check(w.scan.singleGids.size() == w.scan.results.size(), "one bounded glyph index for the current face");
+  for (int i = 0; i < emojiCount(); ++i)
+    check(bool(w.scan.singleGids[i]) == (emojiAt(i).qualified() && w.scan.results[i] == SequenceStatus::Single),
+          "sharing counts exclude other spellings, missing glyphs and ambiguous runs");
   auto scanCalls = profile::stats.hbCalls, scanLoads = profile::stats.loads;
   auto again = build();
   check(scanCalls == profile::stats.hbCalls && scanLoads == profile::stats.loads &&
@@ -180,6 +184,12 @@ void run()
   build();
   check(w.scan.previews.size() == 3 && w.scan.previews[1].text == "❤︎" && w.scan.previews[2].text == "❤️",
         "variation selector inputs preserved");
+  s["seqCustom"] = "U+2764 FE0F";
+  scanCalls = profile::stats.hbCalls;
+  scanLoads = profile::stats.loads;
+  build();
+  check(profile::stats.hbCalls == scanCalls && profile::stats.loads == scanLoads,
+        "reuse the variation comparison");
   s["seqCustom"] = "a";
   build();
   check(w.scan.previews.size() == 1, "custom literal is not a variation name search");
@@ -188,6 +198,11 @@ void run()
   check(w.scan.previews.size() == 1 && w.scan.previews[0].text == "👩‍💻" &&
             custom.conditions.find("U+1F469 U+200D U+1F4BB") != string::npos,
         "one custom input");
+  scanCalls = profile::stats.hbCalls;
+  scanLoads = profile::stats.loads;
+  build();
+  check(profile::stats.hbCalls == scanCalls && profile::stats.loads == scanLoads,
+        "reuse custom sequence evidence");
   auto scanKey = w.scan.key;
   s["features"] = "liga=0";
   build();

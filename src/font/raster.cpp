@@ -101,6 +101,39 @@ Rgba sample(const FT_Bitmap& b, int x, int y, Rgba color)
   }
   return {uint8_t(color.r * a / 255), uint8_t(color.g * a / 255), uint8_t(color.b * a / 255), uint8_t(a)};
 }
+GlyphRaster describe(const Raster& raster)
+{
+  const auto& b = raster.bitmap;
+  GlyphRaster out{raster.status, b.pixel_mode == FT_PIXEL_MODE_BGRA, raster.isColr()};
+  if (raster.status != RasterStatus::Ready)
+    return out;
+  int left = b.width, top = b.rows, right = 0, bottom = 0;
+  for (int y = 0; y < int(b.rows); ++y)
+  {
+    int x = 0, end = b.width;
+    while (x < end && !sample(b, x, y, opaque(0)).a)
+      ++x;
+    if (x == end)
+      continue;
+    while (end > x + 1 && !sample(b, end - 1, y, opaque(0)).a)
+      --end;
+    left = std::min(left, x);
+    right = std::max(right, end);
+    top = std::min(top, y);
+    bottom = y + 1;
+  }
+  if (!bottom)
+    out.status = RasterStatus::Empty;
+  else
+  {
+    out.left = raster.left + left;
+    out.top = top - raster.top;
+    out.width = right - left;
+    out.height = bottom - top;
+  }
+  return out;
+}
+
 Rgba over(Rgba s, Rgba d)
 {
   if (s.a == 255 || !d.a)
@@ -337,7 +370,7 @@ Image render(const Face& face, const Shape& shape, int w, int h, const Paint& p,
         break;
       auto raster = load(face, g.id, p.fg);
       if (output)
-        output->push_back({raster.status, raster.bitmap.pixel_mode == FT_PIXEL_MODE_BGRA, raster.isColr()});
+        output->push_back(describe(raster));
       image.colr |= raster.isColr();
       if (raster.status != RasterStatus::Ready && raster.status != RasterStatus::Empty && !image.retryable())
         image.status = raster.status;

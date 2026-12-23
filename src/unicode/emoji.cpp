@@ -4,7 +4,7 @@
 #include "emoji.h"
 #include "profile.h"
 #include "unicode.h"
-#include <algorithm>
+#include <iterator>
 #include <stdexcept>
 #include <string_view>
 
