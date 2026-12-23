@@ -16,7 +16,7 @@ int main()
   {
     Workspace ws;
     State s;
-    const int tabs[] = {3, 4, 4, 2, 4, 1};
+    const int tabs[] = {3, 4, 4, 2, 3, 1};
     for (int width : {1100, 1380})
     {
       int height = width == 1100 ? 740 : 870;
@@ -50,9 +50,9 @@ int main()
     s.replaceText("replaced");
     auto fields = [](const Frame& f, string key)
     { return std::any_of(f.fields.begin(), f.fields.end(), [&](auto& v) { return v.key == key; }); };
-    for (auto page : {Fonts, Fallback, Shaping, Unicode, Configuration})
+    for (auto page : {Fonts, Fallback, Shaping, Unicode})
     {
-      s.go(page, page == Shaping ? 1 : page == Configuration ? 3 : 0);
+      s.go(page, page == Shaping ? 1 : 0);
       auto frame = ws.build(s, 1100, 740);
       require(frame.s.notice.empty(), "expanded layout " + frame.s.notice);
       for (auto& field : frame.fields)

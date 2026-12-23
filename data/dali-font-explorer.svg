@@ -1,0 +1,22 @@
+<!-- SPDX-FileCopyrightText: 2026 Bowon Ryu -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="-2 -2 45 45">
+  <title>DALi Font Explorer</title>
+  <defs>
+    <linearGradient id="tile">
+      <stop stop-color="#4069dc"/>
+      <stop offset="1" stop-color="#7953d6"/>
+    </linearGradient>
+  </defs>
+  <rect width="41" height="41" rx="10" fill="url(#tile)"/>
+  <!-- Keep the sidebar's Aa mark independent of the desktop's installed fonts. -->
+  <g fill="#fff" fill-rule="evenodd">
+    <path d="M7 29 12.9 13h2.3l5.9 16h-2.35L17 24h-6l-1.75 5Z
+             M11.65 22h4.7L14.6 17q-.35-1.05-.6-2.1-.25 1.05-.6 2.1Z"/>
+    <path d="M32 29h-1.6l-.42-1.7h-.12Q28.55 29.2 26 29.2
+             q-4 0-4-3.6 0-3.7 5.9-3.9l1.95-.07V21q0-2.45-2.5-2.45
+             -1.7 0-3.55 1l-.7-1.6q2-1.15 4.4-1.15 4.5 0 4.5 4.1Z
+             M29.85 23.2l-1.7.07q-3.9.13-3.9 2.33 0 1.9 2.2 1.9
+             3.4 0 3.4-3.25Z"/>
+  </g>
+</svg>

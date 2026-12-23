@@ -41,21 +41,21 @@ Python 3과 `fc-match`가 있으면 CLI 대조 테스트가 추가됩니다. `hb
 
 ## 빠른 사용법
 
-문자열, 픽셀 크기와 언어는 메뉴 간에 공유하며 현재 분석에 쓰는 입력만 표시합니다. 예제나 Emoji로 원문을 바꾸거나 Builder에서 Clear를 누른 뒤에는 **Restore**로 직전 문자열을 한 번 복구할 수 있습니다. 언어를 비우면 시스템 기본값을 사용합니다. **Samples**에서 예제를 고르거나 문자열을 직접 붙여 넣으세요. Family 필터와 Unicode 검색은 바로 요청합니다. 매칭·셰이핑처럼 연속 편집 비용이 큰 동작은 20–50ms 동안 변경을 모읍니다.
+문자열, 픽셀 크기와 언어는 메뉴 간에 공유하며 현재 분석에 쓰는 입력만 표시합니다. 예제나 Emoji로 원문을 바꾸거나 Builder에서 Clear를 누른 뒤에는 **Restore**로 직전 문자열을 한 번 복구할 수 있습니다. 언어를 비우면 요청에서 언어를 생략합니다. Fontconfig와 HarfBuzz의 기본 언어는 다를 수 있습니다. **Samples**에서 예제를 고르거나 문자열을 직접 붙여 넣으세요. Family 필터와 Unicode 검색은 바로 요청합니다. 매칭·셰이핑처럼 연속 편집 비용이 큰 동작은 20–50ms 동안 변경을 모읍니다.
 
 | 메뉴 | 확인할 수 있는 내용과 조작 |
 |---|---|
 | **Fonts** | Family, 스타일, 파일 경로와 문자, Mono, Color, Variable 조건을 조합합니다. **Advanced filters**에서 Fontconfig weight 이름이나 수치(Regular 80), 포맷, 지원 언어를 지정합니다. 왼쪽 목록은 조건에 맞는 Family를 보여 줍니다. Family를 누르면 일치하는 첫 Face가 열리며, 스타일 행에서는 같은 Family의 다른 Face도 선택할 수 있습니다. ✓ 표시는 일치하는 스타일입니다. **Details → File faces & instances**는 같은 파일에 등록된 Face와 인스턴스를 모읍니다. |
-| **Fallback** | Family 또는 Alias를 입력하고 **Advanced**에서 Fontconfig의 weight, width, slant와 Trim을 조절합니다. 기본값은 80, 100, 0입니다. **Charset**은 입력 문자 집합을 요청에 추가하고 **Trim**은 정렬 후보 중 커버리지를 늘리지 않는 항목을 제거합니다. **Pipeline**의 셀이나 열 제목을 누르면 전체 값을 볼 수 있습니다. **Candidates**에서 후보를 선택해 파일, Index, 언어, 커버리지와 단독 셰이핑을 확인하고 **Open face**로 이동합니다. |
+| **Fallback** | Family 또는 Alias를 입력하고 **Advanced**에서 Fontconfig의 weight, width, slant와 Trim을 조절합니다. 기본값은 80, 100, 0입니다. **Charset**은 입력 문자 집합을 요청에 추가하고 **Trim**은 정렬 후보 중 커버리지를 늘리지 않는 항목을 제거합니다. **Pipeline**은 요청, 설정 치환, 기본값 추가, 최적 Face를 요약합니다. **Full pattern**에서 셀이나 단계 제목을 누르면 값과 타입, 바인딩을 볼 수 있습니다. 치환된 Family 우선순위와 **Candidates**의 실제 정렬 순서는 다를 수 있습니다. **Candidates**에서 후보를 선택해 파일, Index, 언어, 커버리지와 단독 셰이핑을 확인하고 **Open face**로 이동합니다. |
 | **Unicode** | **String Inspector → Code points**에서 바이트, UTF-16 단위, 코드 포인트, 확장 자소 클러스터 수와 오프셋을 확인합니다. **Show invisibles**는 표시만 바꿉니다. **Graphemes & runs**는 자소, Script 속성 구간과 논리적 Bidi 구간을 분리합니다. **Characters**에서는 `U+1F600`, `0x1F600`, 실제 문자나 영문 이름을 검색합니다. **All**로 미할당과 surrogate를 포함한 전체 범위를 열 수 있습니다. **Characters**와 **Emoji**는 Grid로 전환할 수 있습니다. 이모지 격자는 컬러 폰트의 실제 단일 글리프를 우선하며 목록과 확대 보기는 DALi Label로 그립니다. 예제와 ICU RGI에 동일한 코드 포인트 열이 있으면 출처를 함께 표시합니다. |
 | **Shaping** | 기본적으로 선택된 Face를 사용합니다. **Advanced**에서 파일과 전체 Index를 직접 지정하거나 **Pin**으로 고정하고 **Auto**로 해제합니다. Script는 `Latn`, `Arab` 등 4자 코드, 방향은 `ltr`, `rtl`, `ttb`, `btt`, 레벨은 0–2입니다. 기능 버튼은 기본 → 꺼짐 → 켜짐 순으로 바뀝니다. `liga=0,kern=0` 형식도 지원합니다. 결과 행을 누르면 실제 글리프 메트릭이 열립니다. |
-| **FontConfig** | 버전, 폰트·캐시 디렉터리, 설정 목록, 환경 변수와 시스템·앱 패턴 수를 확인합니다. **Rule files**에서 파일명이나 XML 내용을 검색합니다. 텍스트 검색만으로 규칙의 실행 여부를 판정할 수 없습니다. **Configurations**에서 완전한 XML 설정 파일의 경로를 넣고 **Load & select**를 누릅니다. **Compare**는 Fallback의 입력으로 두 설정의 후보 순서와 **Compare aliases**를 비교합니다. **Use system**으로 돌아가도 비교용 설정은 남습니다. |
+| **FontConfig** | 버전, 폰트·캐시 디렉터리, 설정 목록, 환경 변수와 시스템·앱 패턴 수를 확인합니다. **Rule files**에서 파일명이나 XML 내용을 검색합니다. 텍스트 검색만으로 규칙의 실행 여부를 판정할 수 없습니다. **Custom configuration**에서 완전한 XML 경로를 넣고 **Load & use**를 누릅니다. **Compare with System**은 Fallback의 같은 입력으로 Family 우선순위, 매칭, 글리프와 후보 순서를 비교합니다. **System**으로 돌아가도 설정은 남습니다. **Unload**로 해제합니다. |
 | **Settings** | 현재 UI 서체와 배율을 확인합니다. Reset to 100%로 배율을 복원하고 Refresh fonts로 시스템 목록을 새로 읽습니다. |
 
 ### 재현하기 좋은 분석 흐름
 
 * **글리프 확인** · Unicode → Characters에서 `U+0041`을 검색하고 **Supporting fonts**를 누릅니다. 원문은 유지되며 현재 Face가 지원하지 않으면 실제 cmap에 문자가 있는 첫 일치 Face로 바뀝니다. **Glyphs**의 우측 이미지를 누르면 확대됩니다. 청록색은 원점과 베이스라인, 분홍색은 가로 advance, 파란색은 bearing과 크기로 그린 상자, 주황색은 실제 윤곽선입니다. **Glyph ID** 모드에서는 검색란에 10진 인덱스를 입력합니다. Unicode 매핑이 없는 글리프도 표시됩니다.
-* **언어 비교** · Fallback → Languages에서 **CJK sample**을 선택하고 **Charset**을 켭니다. 쉼표로 언어를 추가하거나 삭제합니다. `default`는 언어 속성을 생략합니다. 첫 행을 기준으로 비교할 행을 누르면 아래에 두 정렬 목록이 표시됩니다. 숫자 쌍은 `glyph ID@x advance`이며 단위는 px입니다. 언어별 최적 Face가 같아도 셰이핑 결과가 달라질 수 있습니다.
+* **언어 비교** · Fallback → Languages에서 **CJK sample**을 선택하고 **Charset**을 켭니다. 쉼표로 언어를 구분합니다. `default`는 언어 속성을 생략합니다. **Ref**로 기준을 바꾸고 비교할 행을 누릅니다. **Font match**에서 파일과 언어 처리 결과를, **Glyphs**에서 출력 순서와 UTF-8 바이트 범위를 확인합니다. **Candidate order**는 순위 변화를 표시하고 **All ranks**는 전체 목록을 엽니다. 미리보기에는 각 행의 최적 Face 하나만 사용합니다. **Reset list**로 목록을 복원합니다.
 * **테스트 문자열 생성** · Unicode → Builder에서 `1F469 200D 1F4BB`를 추가합니다. 행을 선택해 이동·삭제하거나 전체 문자열을 반복할 수 있습니다. Characters의 **+ Builder**도 현재 문자열 끝에 추가합니다. 내보내기 행을 누르면 원문, U+ 목록, UTF-8/16/32 hex, C++17 Unicode/UTF-8 소스 리터럴, Python 또는 JSON 리터럴이 복사됩니다. **String Inspector → Normalization**은 원문과 NFC, NFD, NFKC, NFKD를 별도로 계산합니다.
 * **리거처 비교** · Shaping → **Ligature test** → **Compare A / B**에서 두 결과를 비교합니다. B의 초기 기능은 `liga=0,kern=0`입니다. **Copy A to B**로 조건을 맞춘 뒤 한 항목씩 변경합니다. 두 조건은 문자열, 크기, Script와 레벨을 공유합니다. A의 Auto는 Fonts의 축 설정을 따르고 Pin은 고정 시점의 축 값을 별도로 복사합니다. Preview의 **Shape**는 A를 Auto로 되돌립니다. B의 언어와 방향을 비우면 각각 기본값과 자동 판단을 사용합니다. 해당 폰트가 지원하는 축은 `wght=500,wdth=95`처럼 입력합니다.
 
@@ -64,15 +64,15 @@ Python 3과 `fc-match`가 있으면 CLI 대조 테스트가 추가됩니다. `hb
 | 조작 | 동작 |
 |---|---|
 | Ctrl+1…6, Ctrl+L, Ctrl+F | 메뉴 전환, 공통 문자열이 보일 때 편집, 현재 화면의 첫 추가 입력란 선택 |
-| F5 | 시스템 Catalog와 설정 새로고침. 사용자 XML은 Load & select로 다시 읽습니다. |
+| F5 | 시스템 Catalog와 설정 새로고침. 사용자 XML은 Reload & use로 다시 읽습니다. |
 | Tab, Ctrl+A/C/X/V | 입력란 순회, 전체 선택과 클립보드 조작 |
 | 휠, 스크롤바 클릭·드래그, ↑/↓, Page Up/Down, Home/End | 포인터 아래 목록을 행 단위로 이동합니다. 키보드는 입력 포커스를 해제한 상태에서 사용합니다. |
-| 마우스 오른쪽 버튼, Copy visible results | 라벨 원문 복사, 현재 뷰포트의 분석 텍스트 복사. 긴 속성은 클릭하여 펼칠 수 있습니다. |
+| 마우스 오른쪽 버튼, Copy visible results | 라벨 원문 복사, 현재 뷰포트의 분석 텍스트 복사. 긴 속성은 클릭하여 펼칠 수 있습니다. **Full report → Copy value**로 Pipeline 전체 또는 선택한 비교 쌍의 요청과 상세 데이터를 복사합니다. |
 | Esc, Ctrl+Q | 포커스·상세 보기 해제, 종료 |
 | 좌측 하단 − / % / + | 배율 숫자를 누르면 100%로 복원합니다. 창에 맞춰 80–160% 범위에서 UI 배율 조정. 권장 최소 크기는 1100×740입니다. |
 
 * **Details**의 `du`는 폰트 설계 단위입니다. 글리프와 HarfBuzz 위치값은 26.6 고정소수점 값을 64로 나눈 px입니다. 비트맵 전용 Face는 가장 가까운 실제 strike에서 측정합니다. 미리보기 이미지는 주어진 영역에 맞춰 축소될 수 있습니다. FG/BG에는 여섯 자리 RGB 값을 입력합니다.
-* **Coverage**는 코드 포인트별로 FcFontSort 순서상 첫 charset 적중을 고릅니다. Primary는 첫 번째 후보입니다. ZWJ, VS, 결합 문자에 대한 시퀀스 지원은 이 결과로 확정할 수 없습니다. 각 후보의 실제 HB 출력과 Shaping 화면을 함께 확인하세요.
+* **Coverage**의 **First FC hit**는 각 코드 포인트를 Fontconfig 문자 집합에 포함하는 첫 후보의 순위입니다. 현재 Trim과 Charset 조건의 FcFontSort 목록을 1부터 셉니다. Missing은 이 목록에 지원 후보가 없다는 뜻입니다. 실제 cmap이나 DALi가 선택한 Face와 다를 수 있습니다. ZWJ, VS, 결합 문자에 대한 시퀀스 지원은 이 결과로 확정할 수 없습니다. 각 후보의 실제 HB 출력과 Shaping 화면을 함께 확인하세요.
 * **Raw**는 선택한 Face만 사용합니다. Fonts → Preview에서 확장형 글꼴은 배율에 맞춰 다시 그립니다. **Glyphs**의 확대 영역은 분석 크기의 원본 비트맵을 정수 배로 확대합니다. 픽셀 간격이 3px 이상이면 Grid를 표시할 수 있습니다. 잘못된 문자 지원을 감추지 않도록 glyph 0을 밑줄로 표시합니다. **DALi**는 별도 Label에 Family, 스타일, Language와 축을 요청합니다. 공개 API로 최종 파일이나 글리프별 선택을 확인할 수 없어 그 정보는 표시하지 않습니다.
 * **Shaping**은 단일 HarfBuzz 버퍼를 분석합니다. `cluster`는 UTF-8 바이트 위치이고 표시한 범위는 다음 고유 클러스터까지입니다. 재정렬된 다대다 대응에서는 개별 문자에 대한 유일한 역매핑이 아닙니다. Script 구간은 ICU의 문자별 Script 속성 기준이며 Bidi 범위는 UTF-16 단위입니다.
 
@@ -86,4 +86,4 @@ Python 3과 `fc-match`가 있으면 CLI 대조 테스트가 추가됩니다. `hb
 * COLRv1은 단색, 선형·방사형 그라디언트(PAD), 레이어, 이동·배율·행렬 변환과 일부 합성을 지원합니다. Sweep이나 지원하지 않는 합성이 포함되면 글리프 전체를 **Unsupported COLRv1 paint**로 표시합니다. 한 글리프에 SVG와 COLRv1이 함께 있으면 Paint를 사용합니다. SVG 단독 글리프의 **Missing SVG hooks**는 별도 상태입니다.
 * Ubuntu X11에서는 앱이 클립보드 소유권을 갖습니다. 클립보드 관리자가 없으면 종료 후 복사한 내용이 사라집니다. 로컬 DALi Adaptor의 정보 로그에 복사하거나 붙여 넣은 내용이 포함될 수 있습니다. 로그를 공유하기 전에 확인하세요.
 * RGI 목록은 설치된 ICU의 Unicode 데이터와 함께 제공됩니다. 독립적인 최신 Emoji 데이터 갱신 기능은 없습니다. 잘못된 UTF-8은 엔진에서 오류로 반환합니다. U+0000이 포함된 문자열은 Builder에서 편집하고 escape 형식으로 복사하세요. 일반 클립보드의 내장 NUL은 지원하지 않습니다.
-* 설정 파일은 읽기 전용으로 앞 4 MiB까지 표시합니다. 사용자 설정은 별도 FcConfig의 매칭에만 적용되며 DALi와 설치 목록은 시스템 환경을 유지합니다.
+* 설정 파일은 읽기 전용으로 앞 4 MiB까지 표시합니다. 사용자 XML은 별도 FcConfig로 읽습니다. 상대 파일 경로는 앱의 작업 디렉터리 기준이며 폰트 디렉터리와 include는 XML을 따릅니다. include 경고가 뜨면 **Rule files**와 Fontconfig 진단을 확인하세요. 최상위 파일의 보조 검사로 모든 하위 규칙의 로드를 보장할 수는 없습니다. 활성 설정은 Fallback, Environment와 Rule files에 적용됩니다. Fonts 목록과 DALi Label은 시스템 환경을 유지하며 Shaping Auto는 선택한 Face를 사용합니다.

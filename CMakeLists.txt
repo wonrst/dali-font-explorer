@@ -50,7 +50,7 @@ if(HAVE_FT_COLRV1)
 endif()
 
 add_library(workspace src/ui/theme.cpp src/ui/workspace.cpp src/ui/fonts.cpp
-  src/ui/fallback.cpp src/ui/characters.cpp src/ui/shaping.cpp)
+  src/ui/fallback.cpp src/ui/pipeline.cpp src/ui/comparison.cpp src/ui/characters.cpp src/ui/shaping.cpp)
 target_link_libraries(workspace PUBLIC explorer)
 
 option(BUILD_DESKTOP "Build the DALi UI desktop application" ON)
@@ -65,6 +65,12 @@ if(BUILD_DESKTOP)
   endfunction()
   add_executable(dali-font-explorer)
   configure_desktop(dali-font-explorer)
+  set_target_properties(dali-font-explorer PROPERTIES BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH_USE_LINK_PATH TRUE)
+
+  include(GNUInstallDirs)
+  install(TARGETS dali-font-explorer RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  install(FILES data/dali-font-explorer.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+  install(FILES data/dali-font-explorer.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 endif()
 include(CTest)
 if(BUILD_TESTING)

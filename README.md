@@ -15,3 +15,5 @@ make -j4
 ```bash
 ./dali-font-explorer
 ```
+
+For a desktop launcher and Dock icon, run `cmake --install . --prefix "$HOME/.local"` with `$HOME/.local/bin` on your desktop session’s `PATH`.

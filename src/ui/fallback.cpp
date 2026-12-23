@@ -1,16 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Bowon Ryu
 // SPDX-License-Identifier: Apache-2.0
 
-#include "workspace.h"
+#include "matching.h"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
 namespace explorer
 {
-namespace
-{
-Request request(Frame& f)
+Request matchRequest(Frame& f)
 {
   auto& s = f.s;
   return {s["family"],
@@ -31,6 +29,12 @@ string matchKeyFor(const string& path, const Request& req)
          to_string(req.width) + "," + to_string(req.slant) + "," + to_string(req.pixels) + "," +
          to_string(req.trim) + (req.charset ? "C" + req.text : "N");
 }
+string identity(const Font& a)
+{
+  return a.title() + "   /   " + a.id();
+}
+namespace
+{
 void controls(Frame& f, Rect r)
 {
   int x = r.x, y = r.y, w = r.w;
@@ -68,13 +72,8 @@ void controls(Frame& f, Rect r)
   f.toggle({right - 113, y, 113, 35}, "Advanced", "matchOptions");
   f.conditions += "Weight " + s["weight"] + "   Width " + s["width"] + "   Slant " + s["slant"] + "\n";
 }
-string identity(const Font& a)
-{
-  return a.title() + "   /   " + a.id();
-}
 unsigned tint(int rank)
 {
-
   return rank < 0 ? warning : runs[rank % 7];
 }
 std::vector<string> configFiles(FcConfig* cfg)
@@ -90,35 +89,6 @@ std::vector<string> configFiles(FcConfig* cfg)
               files.end());
   return files;
 }
-void pipeline(Frame& f, Rect r, const Match& m)
-{
-  static const char* stages[] = {"Original request", "FcConfigSubstitute", "FcDefaultSubstitute",
-                                 "FcFontMatch"};
-  int cw = (r.w - 112) / 4;
-  for (size_t i = 0; i < m.stages.size(); ++i)
-  {
-    auto& rows = m.stages[i];
-    int x = r.x + 110 + i * cw;
-    f.text({x, r.y, cw - 4, 36}, stages[i], 14, i == 3 ? accent : blue, true);
-    f.inspect({x, r.y, cw - 4, 36}, stages[i], flatten(rows));
-    int j = 0;
-    for (auto& [k, v] : rows)
-    {
-      int y = r.y + 38 + j * 32;
-      if (i == 0)
-      {
-        f.box({r.x, y + 31, r.w, 1}, line);
-        f.text({r.x, y, 103, 31}, k, 13, dim);
-      }
-      bool changed = i && v != m.stages[i - 1][j].second;
-      f.text({x, y, cw - 9, 31}, v, 13, changed ? accent : fg);
-      f.inspect({x, y, cw - 9, 31}, k, v);
-      ++j;
-    }
-  }
-  f.text({r.x, r.y + 399, r.w, 30},
-         "Changed properties are highlighted. Select any value or column heading to expand and copy.", 13, dim);
-}
 } // namespace
 void Workspace::fallback(Frame& f, Rect r)
 {
@@ -127,33 +97,30 @@ void Workspace::fallback(Frame& f, Rect r)
   profile::Scope timer(profile::stats.fallback);
   controls(f, r);
   y += 44;
-  bool configs = s.page == Configuration;
-  if (!configs)
-  {
-    f.tabs({x, y, w, 39}, {"Candidates", "Pipeline", "Coverage", "Languages"});
-    f.btn({x + w - 195, y, 195, 32}, "Compare configs  →", [](State& v) { v.go(Configuration, 3); });
-    y += 50;
-  }
+  f.tabs({x, y, w, 39}, {"Candidates", "Pipeline", "Coverage", "Languages"});
+  f.btn({x + w - 195, y, 195, 32}, "Compare configs  →",
+        [](State& v)
+        {
+          v.go(Configuration, 2);
+          v.toggles.insert("configCompare");
+        });
+  y += 50;
   int h = r.y + r.h - y;
-  int t = configs ? 0 : s.tab[Fallback];
+  int t = s.tab[Fallback];
+  auto req = matchRequest(f);
+  f.conditions += "Matching: " + (s.configPath.empty() ? string("System") : s.configPath) + "   Charset " +
+                  (req.charset ? "on" : "off") + "   Trim " + (req.trim ? "on" : "off") + "\n";
   if (t == 3)
   {
-    f.field({x, y, w - 160, 35}, "compare", "Comma-separated languages; default omits lang");
-    f.btn({x + w - 151, y, 151, 35}, "CJK sample", [](State& v) { v.replaceText("骨 直 令 返 海 道"); });
-    y += 45;
-    h -= 45;
-  }
-  auto req = request(f);
-  if (t == 3)
-    req.language.clear();
-  f.conditions += "Matching: " +
-                  (configs                ? "System vs " + customPath
-                   : s.configPath.empty() ? string("System")
-                                          : s.configPath) +
-                  "   Charset " + (req.charset ? "on" : "off") + "   Trim " + (req.trim ? "on" : "off") + "\n";
-  if (configs || t == 3)
-  {
-    compare(f, {x, y, w, h}, req, configs);
+    f.field({x, y, w - 265, 35}, "compare", "Language tags separated by commas");
+    f.btn({x + w - 256, y, 119, 35}, "Reset list",
+          [](State& v)
+          {
+            v["compare"] = defaultLanguages;
+            v.reset("compare");
+          });
+    f.btn({x + w - 130, y, 130, 35}, "CJK sample", [](State& v) { v.replaceText("骨 直 令 返 海 道"); });
+    compare(f, {x, y + 43, w, h - 43}, std::move(req), false);
     return;
   }
   auto key = matchKeyFor(s.configPath, req);
@@ -204,24 +171,29 @@ void Workspace::fallback(Frame& f, Rect r)
     y += 68;
     f.text({x, y, w, 27}, "DALi Label   /   System configuration • resolved faces unavailable", 13, blue);
     y += 35;
+    auto missing = m.missingCount(points);
     f.text({x, y, w, 30},
-           "First FcFontSort charset hit per scalar    •    Coverage only, not DALi face selection", 14, dim);
+           "First FC hit    /    " + to_string(m.sorted.size()) + " candidates    •    " +
+               to_string(points.size() - missing) + " of " + to_string(points.size()) +
+               " code points covered    •    " + to_string(missing) + " missing    /    FcFontSort + charset",
+           14, missing ? warning : dim);
     y += 35;
     h -= 138;
     int n = h / 34, start = f.scroll({x, y, w, h}, "runs", points.size(), n);
     for (int i = start; i < std::min(int(points.size()), start + n); ++i)
     {
-      int cp = points[i].cp, rank = m.reference(cp), a = y + (i - start) * 34;
+      int cp = points[i].cp, rank = m.firstFcHit(cp), a = y + (i - start) * 34;
       auto color = tint(rank);
       f.box({x, a + 4, 3, 24}, color);
       f.text({x + 11, a, 88, 32}, token(cp), 15, fg);
       f.text({x + 103, a, 88, 32}, code(cp), 13, dim);
       f.text({x + 196, a, 112, 32}, script(cp), 13, dim);
-      f.text({x + 310, a, 100, 32}, rank < 0 ? "Missing" : rank == 0 ? "Primary" : "Fallback", 13, color, true);
+      f.text({x + 310, a, 100, 32}, rank < 0 ? "Missing" : "#" + to_string(rank + 1), 13, color, true);
       if (rank >= 0)
       {
         auto& font = m.sorted[rank];
-        f.text({x + 413, a, w - 432, 32}, "#" + to_string(rank + 1) + "   " + identity(font), 14, color);
+        f.text({x + 413, a, w - 432, 32},
+               font.title() + "    #" + to_string(font.index) + "    /    " + font.file, 14, color);
         f.hit({x, a, w - 12, 32}, open(font), identity(font));
       }
     }
@@ -295,274 +267,134 @@ void Workspace::fallback(Frame& f, Rect r)
   f.text({x, y + 123, w, 25}, "Candidate only   /   HarfBuzz  •  " + to_string(ft.pixels()) + " px", 13, dim);
   f.rows({x, y + 156, w, h - 156}, "candidate", rows, 105);
 }
-void Workspace::compare(Frame& f, Rect r, const Request& req, bool configs)
-{
-  auto& s = f.s;
-  int x = r.x, y = r.y, w = r.w;
-  auto tags = configs ? std::vector<string>{"System", "Custom"} : split(s["compare"], ',');
-  if (configs && !custom)
-  {
-    f.btn({x, y, 284, 36}, "Load a custom configuration  →", [](State& v) { v.go(Configuration, 2); });
-    return;
-  }
-  if (tags.empty())
-    throw std::runtime_error("Enter comma-separated language tags");
-  if (configs)
-  {
-    f.toggle({x, y, 174, 31}, "Compare aliases", "compareAliases");
-    f.text({x + 187, y, w - 190, 31},
-           "Compare substituted family and language priorities or the ranked fallback list", 13, dim);
-    y += 42;
-    r.h -= 42;
-  }
-  int shown = std::min(int(tags.size()), std::max(1, (r.h - 149) / 62));
-  int start = f.scroll({x, y, w, shown * 62}, configs ? "configRows" : "languageRows", tags.size(), shown);
-  if (!configs)
-    s.langRow = std::clamp(s.langRow, 0, int(tags.size()) - 1);
-  int selectedRow = configs ? 1 : s.langRow;
-  auto evaluate = [&](int i)
-  {
-    auto q = req;
-    if (!configs)
-      q.language = tags[i] == "default" ? "" : tags[i];
-    const auto path = configs ? (i ? customPath : string{}) : s.configPath;
-    auto key = matchKeyFor(path, q);
-    auto it = comparisons.find(key);
-    if (it != comparisons.end())
-    {
-      ++profile::stats.matchHits;
-      return it->second;
-    }
-    profile::checkpoint();
-    auto result =
-        std::make_shared<const Match>(match(configs ? (i ? custom.get() : system.get()) : current(s), q));
-    // Do not evict the two pinned results needed to compare a visible pair.
-    size_t bytes = key.capacity() + sizeof(Match) + result->sorted.capacity() * sizeof(Font);
-    for (auto& v : result->sorted)
-      bytes += v.family.capacity() + v.style.capacity() + v.file.capacity() + v.format.capacity() +
-               v.variations.capacity();
-    for (auto& stage : result->stages)
-      for (auto& row : stage)
-        bytes += sizeof(row) + row.first.capacity() + row.second.capacity();
-    constexpr size_t limit = 12 * 1024 * 1024;
-    if (bytes <= limit)
-    {
-      if (comparisons.size() >= 12 || comparisonBytes + bytes > limit)
-      {
-        comparisons.clear();
-        comparisonBytes = 0;
-      }
-      comparisons.emplace(std::move(key), result);
-      comparisonBytes += bytes;
-    }
-    return result;
-  };
-  auto baseMatch = evaluate(0);
-  auto selectedMatch = selectedRow == 0 ? baseMatch : evaluate(selectedRow);
-  const auto& first = *baseMatch;
-  const auto& chosen = *selectedMatch;
-  Shape baseline;
-  for (int i = start == 0 ? 0 : -1; i < shown; ++i)
-  {
-    profile::checkpoint();
-    int j = i < 0 ? 0 : i + start;
-    auto tag = tags[j];
-    auto held = j == 0 ? baseMatch : j == selectedRow ? selectedMatch : evaluate(j);
-    const auto& m = *held;
-    int pos = y + i * 62;
-    Rect row{x, pos, w - 10, 58};
-    if (i >= 0)
-    {
-      f.box(row, j == selectedRow ? selected : panel, 5);
-      f.text({x + 9, pos, 97, 58}, tag, 14, accent, true);
-      if (!configs)
-        f.hit(
-            row,
-            [j](State& v)
-            {
-              v.langRow = j;
-              v.first["order"] = 0;
-            },
-            identity(m.best));
-    }
-    if (!m.best.pattern)
-    {
-      if (i >= 0)
-        f.text({x + 115, pos, w - 142, 58}, "No match", 14, warning);
-      continue;
-    }
-    Face ft(m.best, req.pixels);
-    Params p;
-    p.language = configs ? req.language : tag == "default" ? "" : tag;
-    auto shaped = ft.shape(req.text, p);
-    string ids;
-    for (auto& g : shaped.glyphs)
-      ids += to_string(g.id) + "@" + number(g.ax / 64., 5) + " ";
-    if (j == 0)
-      baseline = shaped;
-    auto same = [&](auto equal)
-    {
-      return std::equal(baseline.glyphs.begin(), baseline.glyphs.end(), shaped.glyphs.begin(),
-                        shaped.glyphs.end(), equal);
-    };
-    bool faceChanged = first.best.id() != m.best.id();
-    bool idsChanged = !same([](auto& a, auto& b) { return a.id == b.id; });
-    bool posChanged = !same([](auto& a, auto& b)
-                            { return std::tie(a.ax, a.ay, a.dx, a.dy) == std::tie(b.ax, b.ay, b.dx, b.dy); });
-    string status;
-    if (shaped.missing)
-      status = to_string(shaped.missing) + " missing  ";
-    if (!j)
-      status += "Base";
-    else
-    {
-      if (faceChanged)
-        status += "Face ";
-      if (idsChanged)
-        status += "IDs ";
-      if (posChanged)
-        status += "Pos ";
-      if (status.empty())
-        status = baseline.missing ? "Base missing" : "Same";
-    }
-    status += "  " + number(shaped.x / 64., 4) + " px";
-    if (j && shaped.x != baseline.x)
-      status += " (Δ " + number((shaped.x - baseline.x) / 64., 4) + ")";
-    if (i < 0)
-      continue;
-    int a = w * 28 / 100;
-    int specimen = std::clamp(w - 680, 190, 304);
-    f.text({x + 110, pos, a, 28}, m.best.title(), 14, fg, true);
-    f.text({x + 110, pos + 27, a, 25}, "#" + to_string(m.best.index) + "   " + m.best.file, 12, dim);
-    f.inspect({x + 110, pos + 27, a, 25}, "File", m.best.id());
-    f.image({x + 120 + a, pos + 4, specimen, 50}, render(ft, shaped, specimen, 50, {}));
-    int x2 = x + a + specimen + 135;
-    Rect summary{x2, pos, x + w - x2 - 15, 28};
-    f.text(summary, status, 13, shaped.missing || faceChanged || posChanged || idsChanged ? warning : dim);
-    string detail = status + "\n" + identity(m.best) + "\n";
-    if (j)
-    {
-      detail += "Base   " + identity(first.best) + "   " + to_string(baseline.missing) + " missing\n";
-      detail += "Output order   /   UTF-8 cluster start · glyph @ advance (x,y) + offset (x,y) px\n";
-      auto describe = [](const Shape& a, size_t n)
-      {
-        if (n >= a.glyphs.size())
-          return string("—");
-        auto& g = a.glyphs[n];
-        return to_string(g.cluster) + " · #" + to_string(g.id) + " @ " + number(g.ax / 64., 5) + ", " +
-               number(g.ay / 64., 5) + " + " + number(g.dx / 64., 5) + ", " + number(g.dy / 64., 5);
-      };
-      for (size_t n = 0; n < std::max(baseline.glyphs.size(), shaped.glyphs.size()) && n < 128; ++n)
-      {
-        auto a = describe(baseline, n), b = describe(shaped, n);
-        if (a != b || faceChanged)
-          detail += a + "   →   " + b + "\n";
-      }
-      if (std::max(baseline.glyphs.size(), shaped.glyphs.size()) > 128)
-        detail += "First 128 output positions only";
-    }
-    f.inspect(summary, "Changes vs first row", detail);
-    f.text({x2, pos + 28, x + w - x2 - 15, 25}, ids, 13, blue);
-    f.inspect({x2, pos + 28, x + w - x2 - 15, 25}, "Glyph ID @ advance (px)", ids);
-  }
-  y += shown * 62 + 6;
-  if (configs && s.on("compareAliases"))
-  {
-    int col = (w - 18) / 2;
-    for (int i = 0; i < 2; ++i)
-    {
-      const auto& rows = (i ? chosen : first).stages.at(1);
-      int left = x + i * (col + 18);
-      f.text({left, y, col, 29}, tags[i] + "   /   FcConfigSubstitute", 14, i ? accent : blue, true);
-      Rows values = {{"Language", rows.at(1).second}};
-      for (auto& family : (i ? chosen : first).families)
-        values.emplace_back(to_string(values.size()), family);
-      f.rows({left, y + 34, col, r.y + r.h - y - 34}, i ? "customAliases" : "systemAliases", values, 91);
-    }
-    return;
-  }
-  auto count = std::max(first.sorted.size(), chosen.sorted.size());
-  int col = (w - 58) / 2;
-  f.text({x, y, 56, 30}, "Rank", 13, dim);
-  f.text({x + 57, y, col, 30}, tags[0] + "   /   " + to_string(first.sorted.size()) + " candidates", 14, blue,
-         true);
-  f.text({x + 57 + col, y, col, 30},
-         tags[selectedRow] + "   /   " + to_string(chosen.sorted.size()) + " candidates", 14, accent, true);
-  y += 34;
-  int h = r.y + r.h - y, n = h / 31;
-  int top = f.scroll({x, y, w, h}, configs ? "configOrder" : "order", count, n);
-  for (int i = top; i < std::min(int(count), top + n); ++i)
-  {
-    int a = y + (i - top) * 31;
-    f.text({x, a, 50, 31}, to_string(i + 1), 13, dim);
-    auto at = [&](auto& m) { return i < int(m.sorted.size()) ? identity(m.sorted[i]) : "—"; };
-    auto u = at(first), v = at(chosen);
-    for (int j = 0; j < 2; ++j)
-    {
-      Rect cell{x + 57 + col * j, a, col - 15, 31};
-      f.text(cell, j ? v : u, 13, u == v ? dim : warning);
-      f.inspect(cell, "Rank " + to_string(i + 1), j ? v : u);
-    }
-  }
-}
-
 void Workspace::config(Frame& f, Rect r)
 {
   int x = r.x, y = r.y, w = r.w;
   auto& s = f.s;
-  f.tabs({x, y, w, 38}, {"Environment", "Rule files", "Configurations", "Compare"});
-  y += 54;
-  if (s.tab[Configuration] == 3)
+  f.tabs({x, y, w, 38}, {"Environment", "Rule files", "Custom configuration"});
+  y += 48;
+  bool systemActive = s.configPath.empty();
+  auto activate = [](State& v, const string& path)
   {
-    f.text({x, y, w - 178, 35}, "Fallback request   /   System vs " + (custom ? customPath : "Custom"), 14,
-           blue, true);
-    f.btn({x + w - 165, y, 165, 34}, "Back to Fallback", [](State& v) { v.go(Fallback, v.tab[Fallback]); });
-    y += 45;
-    fallback(f, {x, y, w, r.y + r.h - y});
-    return;
-  }
-  f.text({x, y, w - 316, 35},
-         s.configPath.empty() ? "Active matching · System" : "Active matching · " + s.configPath, 16, accent,
-         true);
-  f.btn(
-      {x + w - 304, y, 133, 34}, "Use system",
-      [](State& v)
-      {
-        v.configPath.clear();
-        v.file.clear();
-      },
-      s.configPath.empty());
-  f.btn({x + w - 162, y, 162, 34}, "Open fallback  →", [](State& v) { v.go(Fallback); });
-  y += 50;
+    v.configPath = path;
+    v.file.clear();
+    v.first["files"] = v.first["xml"] = v.first["environment"] = 0;
+  };
+  auto open = [](State& v) { v.go(Fallback, v.tab[Fallback]); };
   if (s.tab[Configuration] == 2)
   {
-    f.text({x, y, w, 32}, "Configuration path    /    Isolated Fontconfig XML", 17, fg, true);
-    y += 42;
-    f.field({x, y, w - 290, 36}, "config", "Absolute path to fonts.conf");
-    f.btn({x + w - 280, y, 130, 36}, custom && s["config"] == customPath ? "Reload & select" : "Load & select",
+    f.conditions += "Active configuration   " + (systemActive ? string("System") : customPath) + "\n";
+    bool comparing = custom && s.on("configCompare");
+    if (comparing)
+    {
+      f.btn({x, y, 165, 32}, "‹  Configuration", [](State& v) { v.toggles.erase("configCompare"); });
+      Rect title{x + 179, y, w - 340, 32};
+      f.text(title, "System vs Custom    /    " + customPath, 14, accent, true);
+      f.inspect(title, "Loaded configuration", customPath);
+      f.btn({x + w - 150, y, 150, 32}, "Open fallback  →", open);
+      y += 41;
+      controls(f, {x, y, w, 35});
+      y += 44;
+      f.conditions += "System vs Custom   " + customPath + "\nCharset   " + (s.on("charset") ? "on" : "off") +
+                      "   Trim   " + (s.on("trim") ? "on" : "off") + "\n";
+      compare(f, {x, y, w, r.y + r.h - y}, matchRequest(f), true);
+      return;
+    }
+    f.text({x, y, w, 30}, "Isolated fonts.conf", 17, fg, true);
+    y += 36;
+    bool reload = custom && customPath == s["config"];
+    f.field({x, y, w - 166, 36}, "config", "Path to a complete fonts.conf");
+    f.btn({x + w - 157, y, 157, 36}, reload ? "Reload & use" : "Load & use",
           [](State& v)
           {
             if (v["config"].empty())
               throw std::invalid_argument("Enter a configuration path");
-            v.configPath = v["config"];
-            v.file.clear();
+            v.loadPath = v["config"];
             ++v.reload;
           });
-    f.btn({x + w - 140, y, 140, 36}, "Compare  →", [](State& v) { v.go(Configuration, 3); });
-    y += 55;
-    f.text({x, y, w, 29},
-           "Read-only. Custom rules affect matching here and in Fallback. DALi and the installed font list "
-           "keep the system configuration.",
-           14, dim);
     y += 46;
+    if (!configError.empty())
+    {
+      Rect err{x, y, w, 32};
+      auto reason = "Load failed    /    " + configError;
+      f.text(err, reason, 14, warning, true);
+      f.inspect(err, "Load failed", reason);
+      y += 37;
+    }
+    f.box({x, y, w, 96}, panel, radius);
+    f.text({x + 14, y + 6, 145, 35}, "Custom XML", 14, dim);
+    Rect path{x + 160, y + 6, w - 292, 35};
+    f.text(path, custom ? "Loaded    /    " + customPath : "Not loaded", 14, custom ? blue : dim, true);
     if (custom)
     {
-      f.text({x, y, w, 32}, "Loaded for comparison   /   " + customPath, 14, blue, true);
-      y += 44;
-      f.rows({x, y, w, r.y + r.h - y}, "custom", environment(custom.get()), 185);
+      f.inspect(path, "Loaded configuration", std::filesystem::absolute(customPath).string());
+      f.btn({x + w - 115, y + 8, 101, 31}, "Unload",
+            [](State& v)
+            {
+              v.loadPath = "";
+              ++v.reload;
+            });
+    }
+    f.text({x + 14, y + 48, 145, 36}, "Use for analysis", 14, dim);
+    f.btn(
+        {x + 160, y + 49, 108, 33}, systemActive ? "✓  System" : "System",
+        [activate](State& v) { activate(v, {}); }, systemActive);
+    if (custom)
+    {
+      f.btn(
+          {x + 275, y + 49, 108, 33}, systemActive ? "Custom" : "✓  Custom",
+          [activate, path = customPath](State& v) { activate(v, path); }, !systemActive);
+      f.btn(
+          {x + w - 365, y + 49, 192, 33}, "Compare with System",
+          [](State& v) { v.toggles.insert("configCompare"); }, true);
+    }
+    f.btn({x + w - 165, y + 49, 151, 33}, "Open fallback  →", open);
+    y += 106;
+    f.text({x, y, w, 27},
+           "Applies to Fallback, Environment and Rule files. Fonts and DALi labels keep the system setup.", 14,
+           dim);
+    f.text(
+        {x, y + 27, w, 27},
+        "Shaping Auto follows the selected face. A custom XML supplies its own font directories and includes.",
+        14, dim);
+    y += 60;
+    if (custom)
+    {
+      f.text({x, y, w, 26},
+             "F5 refreshes System. Reload the XML to update Custom. Verify includes in Rule files.", 13, dim);
+      y += 29;
+      if (configWarning)
+      {
+        f.text({x, y, w, 27},
+               "Warning • Include check incomplete. Check required files and Fontconfig diagnostics.", 14,
+               warning, true);
+        y += 29;
+      }
+      f.text({x, y, w, 32}, "Loaded configuration    /    Custom", 15, blue, true);
+      f.rows({x, y + 37, w, r.y + r.h - y - 37}, "custom", environment(custom.get()), 185);
+    }
+    else
+    {
+      f.text({x, y, w, 31}, "Load an XML file to compare the same request with System.", 15, fg, true);
+      f.text({x, y + 34, w, 28},
+             "The file is read only. Relative paths start in the application’s working directory.", 14, dim);
     }
     return;
   }
+  Rect source{x, y, w - 455, 34};
+  string name = systemActive ? "System" : "Custom    /    " + customPath;
+  f.text(source, "Showing    /    " + name, 15, accent, true);
+  f.inspect(source, "Configuration", name);
+  f.conditions += "Configuration   " + name + "\n";
+  if (custom)
+  {
+    f.btn({x + w - 443, y, 130, 34}, "Use system", [activate](State& v) { activate(v, {}); }, systemActive);
+    f.btn(
+        {x + w - 305, y, 135, 34}, "Use custom", [activate, path = customPath](State& v) { activate(v, path); },
+        !systemActive);
+  }
+  f.btn({x + w - 162, y, 162, 34}, "Open fallback  →", open);
+  y += 47;
   auto cfg = current(s);
   if (s.tab[Configuration] == 0)
   {
@@ -574,11 +406,9 @@ void Workspace::config(Frame& f, Rect r)
   f.field({x, y, w / 2, 35}, "rules", "Search file names and rule text");
   f.text({x + w / 2 + 15, y, w / 2 - 15, 35}, "Text hits do not establish that a rule matched.", 13, dim);
   y += 50;
-  if (files.empty() || !files.count(s.configPath))
-  {
-    files.clear();
-    files[s.configPath] = configFiles(cfg);
-  }
+  auto [sourceFiles, inserted] = files.try_emplace(s.configPath);
+  if (inserted)
+    sourceFiles->second = configFiles(cfg);
   auto query = fold(s["rules"]);
   auto read = [](const string& path)
   {
@@ -600,7 +430,7 @@ void Workspace::config(Frame& f, Rect r)
     return lines;
   };
   std::vector<string> hits;
-  for (auto& file : files[s.configPath])
+  for (const auto& file : sourceFiles->second)
   {
     profile::checkpoint();
     if (query.empty() || fold(file).find(query) != string::npos)

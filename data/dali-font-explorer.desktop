@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Bowon Ryu
+# SPDX-License-Identifier: Apache-2.0
+
+[Desktop Entry]
+Type=Application
+Name=DALi Font Explorer
+Comment=Inspect fonts, glyphs, fallback and text shaping
+Exec=dali-font-explorer
+Icon=dali-font-explorer
+StartupWMClass=dali-font-explorer
+Categories=Development;
+Terminal=false

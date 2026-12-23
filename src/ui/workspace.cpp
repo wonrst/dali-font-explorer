@@ -49,6 +49,13 @@ void State::replaceText(const string& value)
   text = value;
   reset("text");
 }
+void State::resetComparison(bool configs)
+{
+  if (configs)
+    first["configOrder"] = first["priority"] = first["configMatch"] = first["configGlyphs"] = 0;
+  else
+    first["order"] = first["languageGlyphs"] = first["languageMatch"] = 0;
+}
 void State::reset(const string& key)
 {
   if (key == "search" || key == "format" || key == "langFilter" || key == "contains" || key == "weightFilter" ||
@@ -74,7 +81,10 @@ void State::reset(const string& key)
     gid = -1;
   }
   else if (key == "compare")
+  {
+    reference = first["languageRows"] = 0;
     langRow = 1;
+  }
   else if (key == "choice")
     first["choice"] = 0;
   else if (key == "rules")
@@ -83,6 +93,16 @@ void State::reset(const string& key)
     first["emoji"] = first["emojiGrid"] = 0;
   else if (key == "family" || key == "lang")
     candidate = first["candidates"] = 0;
+  if (key == "compare" || key == "family" || key == "lang" || key == "text" || key == "size" ||
+      key == "weight" || key == "width" || key == "slant" || key == "charset" || key == "trim")
+  {
+    resetComparison(false);
+    if (key != "compare")
+    {
+      resetComparison(true);
+      first["pattern"] = 0;
+    }
+  }
 }
 int State::inputDelay(const string& key) const
 {
@@ -154,7 +174,10 @@ void Frame::toggle(Rect r, const string& title, const string& key)
         if (key == "emojiOnly" || key == "allCodes")
           v.first["characters"] = v.first["characterGrid"] = 0;
         if (key == "charset" || key == "trim")
+        {
           v.first["candidates"] = v.candidate = 0;
+          v.reset(key);
+        }
       },
       s.on(key));
 }
@@ -331,7 +354,38 @@ Face& Workspace::face(const Font& f, int px, const string& axes)
 
 void Workspace::refresh(State& s)
 {
-  bool refresh = s.refresh != generation, reload = s.reload != configurationVersion;
+  bool refresh = s.refresh != generation;
+  bool reload = s.reload != configurationVersion && s.loadPath.has_value();
+  if (reload)
+  {
+    // Publish only a complete configuration. A newer UI request can still
+    // carry the same load command while this frame is being discarded.
+    try
+    {
+      auto next = s.loadPath->empty() ? Config(nullptr, FcConfigDestroy) : configuration(*s.loadPath);
+      bool warning = next && !checkConfigIncludes(*s.loadPath);
+      customPath = *s.loadPath;
+      configWarning = warning;
+      custom = std::move(next);
+      configError.clear();
+    }
+    catch (const std::exception& e)
+    {
+      configError = e.what();
+      reload = false;
+    }
+    configurationVersion = s.reload;
+  }
+  if (s.loadPath)
+  {
+    if (configError.empty())
+    {
+      s.configPath = customPath;
+      s.file.clear();
+      s.resetComparison(true);
+    }
+    s.loadPath.reset();
+  }
   if (!refresh && !reload)
     return;
   if (refresh)
@@ -365,33 +419,10 @@ void Workspace::refresh(State& s)
   info.clear();
   gridTiles.clear();
   shaped = {};
-  if (reload)
-  {
-    configurationVersion = s.reload;
-    try
-    {
-      auto cfg = configuration(s.configPath);
-      customPath = s.configPath;
-      custom = std::move(cfg);
-    }
-    catch (...)
-    {
-      s.configPath.clear();
-      throw;
-    }
-  }
 }
 FcConfig* Workspace::current(const State& s)
 {
-  if (s.configPath.empty())
-    return system.get();
-  if (customPath != s.configPath)
-  {
-    auto cfg = configuration(s.configPath);
-    customPath = s.configPath;
-    custom = std::move(cfg);
-  }
-  return custom.get();
+  return s.configPath.empty() ? system.get() : custom.get();
 }
 void Workspace::choices(Frame& f, Rect r)
 {
@@ -459,7 +490,7 @@ void sharedInputs(Frame& f, Rect& body)
   int x = body.x, w = body.w, height = f.h;
   int tab = s.tab[s.page];
   bool preview = s.page == Fonts && tab == PreviewTab;
-  bool matching = s.page == Fallback || (s.page == Configuration && tab == 3);
+  bool matching = s.page == Fallback || (s.page == Configuration && tab == 2 && s.on("configCompare"));
   bool language = preview || s.page == Shaping || (matching && !(s.page == Fallback && tab == 3));
   bool size = s.page == Shaping || matching || (s.page == Fonts && !(tab == DetailsTab && s.on("fileFaces")));
   bool text = preview || s.page == Shaping ||
@@ -530,6 +561,14 @@ Frame Workspace::build(State state, int width, int height)
   try
   {
     refresh(s);
+    if (!custom)
+      s.toggles.erase("configCompare");
+    if (s.choice == "report")
+    {
+      s.choice.clear();
+      s.first["detail"] = 0;
+      analysisReport(f);
+    }
   }
   catch (const std::exception& e)
   {
@@ -610,7 +649,7 @@ Frame Workspace::build(State state, int width, int height)
     f.btn({x + w - 473, 18, 112, control}, "Refresh  F5", [](State& v) { ++v.refresh; });
     f.conditions += "System catalog   " + s.fontId + "\n";
   }
-  f.text({x + w - 360, 19, 180, 31}, s.configPath.empty() ? "Match · System" : "Match · Custom", 13,
+  f.text({x + w - 360, 19, 180, 31}, s.configPath.empty() ? "Fallback · System" : "Fallback · Custom", 13,
          s.configPath.empty() ? dim : warning, false, true);
   Rect primary{x + w - 172, 17, 172, control};
   f.box(primary, accent, radius, true);

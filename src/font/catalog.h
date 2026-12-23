@@ -16,6 +16,7 @@ struct Font
   bool mono = false, color = false, variable = false;
   std::shared_ptr<FcPattern> pattern;
   bool supports(int cp) const;
+  bool sameFace(const Font&) const;
   bool language(const std::string& tag) const;
   std::string languages() const;
   std::string attribute(const char* key) const;
@@ -37,19 +38,40 @@ struct Catalog
 };
 using Config = std::unique_ptr<FcConfig, decltype(&FcConfigDestroy)>;
 Config configuration(const std::string& path = {});
+bool checkConfigIncludes(const std::string& path);
 struct Request
 {
   std::string family, language, text;
   int weight = 80, width = 100, slant = 0, pixels = 32;
   bool charset = false, trim = true;
 };
+struct PatternValue
+{
+  std::string text;
+  FcType type;
+  FcValueBinding binding;
+  bool operator==(const PatternValue& other) const
+  {
+    return type == other.type && binding == other.binding && text == other.text;
+  }
+};
+using PatternValues = std::vector<PatternValue>;
+struct PatternData
+{
+  std::map<std::string, PatternValues> fields;
+  const PatternValues& values(const std::string& name) const;
+  std::string text(const std::string& name) const;
+};
 struct Match
 {
-  std::vector<Rows> stages;
-  std::vector<std::string> families;
+  std::vector<PatternData> stages;
   Font best;
   std::vector<Font> sorted;
-  int reference(int cp) const;
+  int firstFcHit(int cp) const;
+  size_t missingCount(const std::vector<Point>&);
+
+private:
+  std::unique_ptr<FcCharSet, decltype(&FcCharSetDestroy)> coverage{nullptr, FcCharSetDestroy};
 };
 Match match(FcConfig*, const Request&, bool full = true);
 std::vector<std::string> paths(FcStrList*);

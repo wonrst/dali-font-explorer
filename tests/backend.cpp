@@ -221,14 +221,22 @@ void fonts()
   start = Clock::now();
   auto m = match(cfg.get(), req);
   std::cout << "match " << ms(start) << " ms\n";
-  require(m.stages.size() == 4 && !m.sorted.empty() && m.stages[0][7].second != "—", "pipeline charset");
-  require(m.reference(0x10ffff) < 0, "missing coverage");
-  for (auto p : decode(req.text))
+  require(m.stages.size() == 4 && !m.sorted.empty() && m.stages[0].text(FC_CHARSET) != "—", "pipeline charset");
+  auto points = decode(req.text + utf8(0x10ffff));
+  size_t missing = 0;
+  for (auto p : points)
   {
-    int rank = m.reference(p.cp);
-    if (rank >= 0)
-      require(m.sorted[rank].supports(p.cp), "reference hit");
+    auto first =
+        std::find_if(m.sorted.begin(), m.sorted.end(), [&](auto& font) { return font.supports(p.cp); });
+    int rank = first == m.sorted.end() ? -1 : int(first - m.sorted.begin());
+    require(m.firstFcHit(p.cp) == rank, "first supporting candidate");
+    missing += rank < 0;
   }
+  require(m.firstFcHit(0x10ffff) < 0 && m.missingCount(points) == missing, "missing coverage");
+  auto faceCopy = m.best;
+  require(m.best.sameFace(faceCopy), "face identity");
+  ++faceCopy.index;
+  require(!m.best.sameFace(faceCopy), "different face in same file");
   Face common(m.best, 32);
   require(common.shape(utf8(0x10ffff), {}).missing == 1, "missing glyph");
   require(common.shape("", {}).glyphs.empty(), "empty shape");
@@ -263,10 +271,16 @@ void fonts()
   std::filesystem::remove(tmp);
   req.family = "ExplorerTest";
   auto test = match(isolated.get(), req);
-  require(test.stages[1][0].second.find("serif") != string::npos && test.sorted.empty() &&
+  require(test.stages[1].text(FC_FAMILY).find("serif") != string::npos && test.sorted.empty() &&
               FcConfigGetCurrent() == before,
           "configuration isolation");
   rejects([&] { configuration(tmp); }, "missing config");
+  auto child = tmp.string() + ".child";
+  std::ofstream(child) << "<fontconfig><match></fontconfig>";
+  std::ofstream(tmp) << "<fontconfig><include>" << child << "</include></fontconfig>";
+  rejects([&] { configuration(tmp); }, "malformed included XML");
+  std::filesystem::remove(tmp);
+  std::filesystem::remove(child);
 }
 } // namespace
 int main()

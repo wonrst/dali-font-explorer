@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <clocale>
 #include <filesystem>
+#include <fstream>
 #include <set>
 #include <stdexcept>
 namespace explorer
@@ -68,6 +69,11 @@ bool Font::supports(int cp) const
   return pattern && FcPatternGetCharSet(pattern.get(), FC_CHARSET, 0, &cs) == FcResultMatch &&
          FcCharSetHasChar(cs, cp);
 }
+bool Font::sameFace(const Font& other) const
+{
+  return std::tie(file, index, variable, variations) ==
+         std::tie(other.file, other.index, other.variable, other.variations);
+}
 bool Font::language(const std::string& tag) const
 {
   FcLangSet* ls = nullptr;
@@ -96,11 +102,49 @@ Config configuration(const std::string& path)
   if (path.empty())
     return Config(FcConfigReference(FcConfigGetCurrent()), FcConfigDestroy);
   Config cfg(FcConfigCreate(), FcConfigDestroy);
-  if (!std::filesystem::is_regular_file(path) || !cfg ||
-      !FcConfigParseAndLoad(cfg.get(), bytes(std::filesystem::absolute(path).string()), FcTrue) ||
-      !FcConfigBuildFonts(cfg.get()))
+  const auto absolute = std::filesystem::absolute(path);
+  if (!cfg || !std::filesystem::is_regular_file(absolute) ||
+      !FcConfigParseAndLoad(cfg.get(), bytes(absolute.string()), FcTrue))
     throw std::runtime_error("Cannot load configuration: " + path);
+
+  // Some versions return success even for malformed XML. A parsed file
+  // registers a rule set, including when it supplies no font directories.
+  std::set<std::string> parsed;
+  FcConfigFileInfoIter it;
+  FcConfigFileInfoIterInit(cfg.get(), &it);
+  do
+  {
+    FcChar8* name = nullptr;
+    FcBool enabled;
+    if (!FcConfigFileInfoIterGet(cfg.get(), &it, &name, nullptr, &enabled))
+      break;
+    std::unique_ptr<FcChar8, decltype(&FcStrFree)> file(name, FcStrFree);
+    if (enabled && name)
+      parsed.emplace(reinterpret_cast<const char*>(name));
+  } while (FcConfigFileInfoIterNext(cfg.get(), &it));
+  for (auto& file : paths(FcConfigGetConfigFiles(cfg.get())))
+    if (!parsed.count(file) && std::filesystem::is_regular_file(file))
+      throw std::runtime_error("Cannot parse configuration: " + file);
+  if (parsed.empty() || !FcConfigBuildFonts(cfg.get()))
+    throw std::runtime_error("Cannot build configuration: " + path);
   return cfg;
+}
+// On Fontconfig 2.13 the file parser can accept a missing required include
+// while the memory parser reports it. Never use this diagnostic config for
+// matching: an in-memory document lacks the original relative path context.
+bool checkConfigIncludes(const std::string& path)
+{
+  std::ifstream input(path, std::ios::binary | std::ios::ate);
+  auto size = input.tellg();
+  if (size <= 0 || size > 4 * 1024 * 1024)
+    return false;
+  std::string xml(size, '\0');
+  if (!input.seekg(0).read(xml.data(), size))
+    return false;
+  if (xml.find("<include") == std::string::npos)
+    return true;
+  Config probe(FcConfigCreate(), FcConfigDestroy);
+  return probe && FcConfigParseAndLoadFromMemory(probe.get(), bytes(xml), FcTrue);
 }
 Catalog::Catalog(FcConfig* cfg)
 {
@@ -165,22 +209,76 @@ std::vector<int> Catalog::find(const Filter& filter) const
 }
 namespace
 {
-Rows properties(FcPattern* p)
+// Keep individual values in pattern order. A comma can be part of a family name.
+PatternData properties(FcPattern* p)
 {
-  Rows data;
-  for (auto k : {FC_FAMILY, FC_LANG, FC_WEIGHT, FC_WIDTH, FC_SLANT, FC_PIXEL_SIZE, FC_SIZE, FC_CHARSET, FC_FILE,
-                 FC_INDEX, FC_FONT_VARIATIONS})
+  PatternData data;
+  FcPatternIter it;
+  for (FcPatternIterStart(p, &it); FcPatternIterIsValid(p, &it);)
   {
-    auto v = format(p, std::string("%{") + k + "}");
-    data.emplace_back(k, v.empty() ? "—" : v);
+    std::string name = FcPatternIterGetObject(p, &it);
+    auto& values = data.fields[name];
+    int count = FcPatternIterValueCount(p, &it);
+    values.reserve(count);
+    for (int i = 0; i < count; ++i)
+    {
+      FcValue value;
+      FcValueBinding binding;
+      if (FcPatternIterGetValue(p, &it, i, &value, &binding) != FcResultMatch)
+        throw std::runtime_error("Cannot read property " + name);
+      auto text = value.type == FcTypeString ? std::string(reinterpret_cast<const char*>(value.u.s))
+                                             : format(p, "%{" + name + "[" + std::to_string(i) + "]}");
+      values.push_back({std::move(text), value.type, binding});
+    }
+    if (!FcPatternIterNext(p, &it))
+      break;
   }
   return data;
 }
 } // namespace
-int Match::reference(int cp) const
+const PatternValues& PatternData::values(const std::string& name) const
+{
+  static const PatternValues empty;
+  auto it = fields.find(name);
+  return it == fields.end() ? empty : it->second;
+}
+std::string PatternData::text(const std::string& name) const
+{
+  std::string result;
+  for (auto& item : values(name))
+  {
+    if (!result.empty())
+      result += ",";
+    result += item.text;
+  }
+  return result.empty() ? "—" : result;
+}
+
+int Match::firstFcHit(int cp) const
 {
   auto it = std::find_if(sorted.begin(), sorted.end(), [cp](const auto& f) { return f.supports(cp); });
   return it == sorted.end() ? -1 : int(it - sorted.begin());
+}
+size_t Match::missingCount(const std::vector<Point>& points)
+{
+  // Only Coverage needs the union. Keep the ordered list for per-row ranks.
+  if (!coverage)
+  {
+    decltype(coverage) all(FcCharSetCreate(), FcCharSetDestroy);
+    if (!all)
+      throw std::bad_alloc();
+    for (const auto& font : sorted)
+    {
+      FcCharSet* cs = nullptr;
+      FcBool changed;
+      if (FcPatternGetCharSet(font.pattern.get(), FC_CHARSET, 0, &cs) == FcResultMatch &&
+          !FcCharSetMerge(all.get(), cs, &changed))
+        throw std::bad_alloc();
+    }
+    coverage = std::move(all);
+  }
+  return std::count_if(points.begin(), points.end(),
+                       [&](auto& p) { return !FcCharSetHasChar(coverage.get(), p.cp); });
 }
 Match match(FcConfig* cfg, const Request& req, bool full)
 {
@@ -220,14 +318,6 @@ Match match(FcConfig* cfg, const Request& req, bool full)
     throw std::runtime_error("FcConfigSubstitute failed");
   if (full)
     m.stages.push_back(properties(p.get()));
-  if (full)
-    for (int i = 0;; ++i)
-    {
-      auto family = stringAt(p.get(), FC_FAMILY, i);
-      if (family.empty())
-        break;
-      m.families.push_back(std::move(family));
-    }
   FcDefaultSubstitute(p.get());
   if (full)
     m.stages.push_back(properties(p.get()));

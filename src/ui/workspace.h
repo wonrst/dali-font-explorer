@@ -42,18 +42,29 @@ enum StringSection
   Runs,
   Normalization
 };
+inline constexpr auto defaultLanguages = "default,ko-KR,ja-JP,zh-CN,zh-TW,zh-HK,en-US";
+enum class ComparisonView
+{
+  Match,
+  Glyphs,
+  Candidates,
+  Priority
+};
 struct State
 {
   Page page = Fonts;
   std::array<int, 6> tab{};
   unsigned refresh = 0, reload = 0;
+  std::optional<string> loadPath;
+  int reference = 0, langRow = 1;
+  ComparisonView languageView = ComparisonView::Match, configView = ComparisonView::Match;
   std::map<string, string> input{{"text", "The quick brown fox jumps over the lazy dog."},
                                  {"size", "32"},
                                  {"family", "sans-serif"},
                                  {"weight", "80"},
                                  {"width", "100"},
                                  {"slant", "0"},
-                                 {"compare", "default,ko-KR,ja-JP,zh-CN,zh-TW,zh-HK,en-US"},
+                                 {"compare", defaultLanguages},
                                  {"fg", "202B41"},
                                  {"bg", "FFFFFF"},
                                  {"repeat", "2"},
@@ -72,10 +83,11 @@ struct State
   string supportError;
   StringSection stringSection = CodePoints;
   int emojiIndex = 0;
-  int cp = 0x41, glyphCp = -1, gid = -1, point = 0, zoom = 100, candidate = 0, langRow = 1;
+  int cp = 0x41, glyphCp = -1, gid = -1, point = 0, zoom = 100, candidate = 0;
   bool on(const string& key) const { return toggles.count(key); }
   string& operator[](const string& key) { return input[key]; }
   void reset(const string& key);
+  void resetComparison(bool configs);
   int inputDelay(const string& key) const;
   void chooseFont(const string& id);
   void go(Page p, int t = 0)
@@ -216,7 +228,8 @@ private:
 struct Workspace
 {
   Config system = configuration(), custom{nullptr, FcConfigDestroy};
-  string customPath;
+  string customPath, configError;
+  bool configWarning = false;
   Catalog catalog{system.get()};
   Typography type = theme::resolve(catalog);
   unsigned generation = 0, configurationVersion = 0;
@@ -284,10 +297,22 @@ struct Workspace
   string analyzedText;
   string matchKey;
   Match matched;
-  std::map<string, std::shared_ptr<const Match>> comparisons;
+  struct Comparison
+  {
+    Match match;
+    string text;
+    Shape shape;
+    std::vector<unsigned> boundaries;
+    std::shared_ptr<const Image> preview;
+    size_t bytes = 0;
+    string error;
+  };
+  std::map<string, std::shared_ptr<Comparison>> comparisons;
   size_t comparisonBytes = 0;
   std::map<string, std::vector<string>> files;
-  void compare(Frame&, Rect, const Request&, bool configs);
+  void compare(Frame&, Rect, Request, bool configs);
+  std::shared_ptr<Comparison> evaluate(const Request&, const string& path, int previewWidth);
+  void analysisReport(Frame&);
   Font selectedFont(const State& s);
   Face& face(const Font& font, int size, const string& axes);
   Frame build(State state, int width, int height);

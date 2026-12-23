@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Bowon Ryu
 // SPDX-License-Identifier: Apache-2.0
 
-#include "ui/workspace.h"
+#include "ui/matching.h"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -190,7 +190,55 @@ void run()
   s.toggles.erase("trim");
   build();
   check(key != w.matchKey, "trim invalidation");
+  key = w.matchKey;
+  s.go(Fallback, 1);
+  auto summary = build();
+  check(summary.report().find("Original request") != string::npos, "pipeline summary");
+  s.toggles.insert("pattern");
+  auto pattern = build();
+  check(pattern.report().find("FcConfigSubstitute()") != string::npos && w.matchKey == key, "pattern reuse");
+  PatternValue familyA{"Family, A", FcTypeString, FcValueBindingStrong};
+  PatternValue familyB{"Family B", FcTypeString, FcValueBindingWeak};
+  check(propertyChange({familyA, familyB, familyA}, {familyA, familyA, familyB}) == "Reordered" &&
+            propertyChange({familyA}, {familyA}) == "Unchanged" && propertyChange({familyA}, {}) == "Removed" &&
+            propertyChange({}, {familyA}) == "Added" && propertyChange({familyA}, {familyB}) == "Changed",
+        "ordered pattern values");
+  auto ranks = compareRanks(PatternValues{familyA, familyB, familyA}, PatternValues{familyB, familyA},
+                            [](auto& item) { return item.text; });
+  check(ranks.previous == std::vector<int>({2, 1}) && ranks.next == std::vector<int>({2, 1, 0}) &&
+            ranks.reordered && ranks.added == 0 && ranks.removed == 1,
+        "one-to-one ranks");
+  auto weak = familyA;
+  weak.binding = FcValueBindingWeak;
+  check(propertyChange({familyA}, {weak}) == "Binding changed", "binding change");
   s.go(Fallback, 3);
+  s["compare"] = "ko-KR,ko_KR,ko_kr,default,ko-KR";
+  s["text"] = "office á مرحبا";
+  auto overview = build();
+  check(overview.images.size() == 5 && overview.images[0].second == overview.images[4].second,
+        "duplicate tag keeps one preview");
+  auto calls = profile::stats.hbCalls;
+  s.languageView = ComparisonView::Glyphs;
+  auto glyphs = build();
+  check(profile::stats.hbCalls == calls && glyphs.images == overview.images,
+        "comparison reuses shapes and pixels");
+  check(glyphs.report().find("UTF-8") != string::npos, "glyph ranges");
+  auto ref = std::find_if(glyphs.hits.begin(), glyphs.hits.end(),
+                          [](auto& hit) { return hit.tip == "Use ko_KR as reference"; });
+  check(ref != glyphs.hits.end(), "reference control");
+  ref->action(s);
+  build();
+  check(s.reference == 1 && s.langRow == 0 && profile::stats.hbCalls == calls, "reference swap reuses shapes");
+  s.languageView = ComparisonView::Candidates;
+  s.choice = "report";
+  auto report = build();
+  check(report.s.details.find("Input language   ko_KR") != string::npos &&
+            report.s.details.find("Input language   ko-KR") != string::npos &&
+            report.s.details.find("FcFontSort candidates") != string::npos,
+        "full comparison report");
+  s.details.clear();
+  s["compare"] = defaultLanguages;
+  s.reset("compare");
   build();
   check(w.comparisons.size() <= 12 && w.comparisonBytes <= 12 * 1024 * 1024, "match budget");
   s.go(Configuration, 2);
@@ -203,20 +251,67 @@ void run()
     std::ofstream(path)
         << "<fontconfig><match target=\"pattern\"><edit name=\"family\" mode=\"prepend\"><string>" << family
         << "</string></edit></match></fontconfig>";
-    s.configPath = path;
+    s.loadPath = path;
     ++s.reload;
     build();
     check(w.comparisons.empty() && w.matchKey.empty(), "same path reload");
-    auto result = match(w.custom.get(), Request{});
-    check(result.stages[1][0].second.find(family) != string::npos, "changed XML");
+    auto req = Request{};
+    auto result = w.evaluate(req, s.configPath, 0);
+    check(result->match.stages[1].text(FC_FAMILY).find(family) != string::npos, "changed XML");
+    check(result != w.evaluate(req, {}, 0), "custom and system cache entries are distinct");
   }
+  // Fontconfig may accept a missing required include with diagnostics.
+  // Missing optional rules must still be usable without a warning.
+  for (bool optional : {false, true})
+  {
+    std::ofstream(path) << "<fontconfig><include ignore_missing=\"" << (optional ? "yes" : "no") << "\">"
+                        << path << ".absent</include></fontconfig>";
+    s.loadPath = path;
+    ++s.reload;
+    build();
+    if (optional)
+      check(w.configError.empty() && !w.configWarning, "optional include");
+    else
+      check(!w.configError.empty() || w.configWarning, "unresolved required include");
+  }
+  auto loaded = w.custom.get();
+  auto global = FcConfigGetCurrent();
+  for (auto bad : {string(path) + ".absent", string(path)})
+  {
+    std::ofstream(path) << "<fontconfig><match></fontconfig>";
+    s.loadPath = bad;
+    ++s.reload;
+    build();
+    check(!w.configError.empty() && w.custom.get() == loaded && s.configPath == path,
+          "failed reload preserves active config");
+  }
+  ++s.refresh;
+  build();
+  check(w.custom.get() == loaded && s.configPath == path && FcConfigGetCurrent() == global,
+        "F5 preserves custom");
   s.langRow = 4;
   s.first["order"] = 7;
   s.first["languageRows"] = 1;
-  s.go(Configuration, 3);
-  build();
+  s.toggles.insert("configCompare");
+  auto comparison = build();
+  check(comparison.report().find("No match") != string::npos && comparison.images.size() == 1,
+        "valid empty configuration has no best face");
+  for (auto key : {"text", "lang", "family", "size"})
+    check(std::any_of(comparison.fields.begin(), comparison.fields.end(),
+                      [&](auto& field) { return field.key == key; }),
+          "shared input " + string(key));
   check(s.langRow == 4 && s.first["order"] == 7 && s.first["languageRows"] == 1,
         "language row and scroll isolation");
+  check(s.languageView == ComparisonView::Candidates && s.configView == ComparisonView::Match,
+        "independent comparison views");
+  s.configPath.clear();
+  build();
+  check(w.current(s) == w.system.get() && w.custom.get() == loaded, "loaded but inactive");
+  s.loadPath = "";
+  ++s.reload;
+  build();
+  check(!w.custom && w.customPath.empty() && !s.on("configCompare") && FcConfigGetCurrent() == global,
+        "isolated config unload");
   unlink(path);
   Tiles tiles(1800);
   for (unsigned i = 0; i < 200; ++i)
