@@ -19,13 +19,34 @@ pkg_check_modules(ENGINE REQUIRED IMPORTED_TARGET fontconfig freetype2 harfbuzz 
 add_library(explorer src/font/catalog.cpp src/font/face.cpp src/font/raster.cpp src/unicode/unicode.cpp)
 target_include_directories(explorer PUBLIC src)
 target_link_libraries(explorer PUBLIC PkgConfig::ENGINE)
-# Some distributions backport ClipBox to FreeType 2.11.
-include(CheckCXXSymbolExists)
+# Distributions can backport the paint and clip APIs independently of the version.
+include(CheckCXXSourceCompiles)
 set(CMAKE_REQUIRED_LIBRARIES PkgConfig::ENGINE)
-check_cxx_symbol_exists(FT_Get_Color_Glyph_ClipBox "ft2build.h;freetype/freetype.h;freetype/ftcolor.h" HAVE_FT_CLIP_BOX)
+check_cxx_source_compiles("
+  #include <ft2build.h>
+  #include FT_FREETYPE_H
+  #include FT_COLOR_H
+  int main()
+  {
+    FT_Face face{};
+    FT_OpaquePaint root{};
+    FT_COLR_Paint paint{};
+    FT_ColorStop stop{};
+    FT_ClipBox clip{};
+    FT_Palette_Data info{};
+    FT_Color* palette{};
+    FT_Palette_Data_Get(face, &info);
+    FT_Palette_Select(face, 0, &palette);
+    FT_Get_Color_Glyph_Paint(face, 0, FT_COLOR_NO_ROOT_TRANSFORM, &root);
+    FT_Get_Paint(face, root, &paint);
+    FT_Get_Paint_Layers(face, &paint.u.colr_layers.layer_iterator, &root);
+    FT_Get_Colorline_Stops(face, &stop, &paint.u.linear_gradient.colorline.color_stop_iterator);
+    FT_Get_Color_Glyph_ClipBox(face, 0, &clip);
+  }" HAVE_FT_COLRV1)
 unset(CMAKE_REQUIRED_LIBRARIES)
-if(HAVE_FT_CLIP_BOX)
-  target_compile_definitions(explorer PRIVATE HAVE_FT_CLIP_BOX)
+if(HAVE_FT_COLRV1)
+  target_sources(explorer PRIVATE src/font/colr.cpp)
+  target_compile_definitions(explorer PRIVATE HAVE_FT_COLRV1)
 endif()
 
 add_library(workspace src/ui/theme.cpp src/ui/workspace.cpp src/ui/fonts.cpp
@@ -70,8 +91,17 @@ if(BUILD_TESTING)
   target_link_libraries(scalability-tests PRIVATE workspace)
   add_test(NAME scalability COMMAND scalability-tests)
 
-  # Run explicitly. Timings depend on the environment.
+  set(COLRV1_TEST_FONT "" CACHE FILEPATH "Optional Noto Color Emoji COLRv1 fixture")
+  if(COLRV1_TEST_FONT)
+    if(NOT HAVE_FT_COLRV1)
+      message(FATAL_ERROR "COLRV1_TEST_FONT requires FreeType paint and clip APIs")
+    endif()
+    add_executable(colr-tests tests/colr.cpp)
+    target_link_libraries(colr-tests PRIVATE workspace)
+    add_test(NAME colr COMMAND colr-tests "${COLRV1_TEST_FONT}")
+  endif()
   if(BUILD_DESKTOP)
+    # Run explicitly. Timings depend on the environment.
     add_executable(explorer-scale EXCLUDE_FROM_ALL)
     configure_desktop(explorer-scale)
     target_compile_definitions(explorer-scale PRIVATE EXPLORER_SCALE_TEST)

@@ -3,6 +3,7 @@
 
 #include "face.h"
 #include "profile.h"
+#include "raster.h"
 #include <hb-ft.h>
 #include <hb-ot.h>
 #include FT_MULTIPLE_MASTERS_H
@@ -10,7 +11,6 @@
 #include FT_FONT_FORMATS_H
 #include FT_GLYPH_H
 #include FT_BBOX_H
-#include FT_COLOR_H
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -210,13 +210,22 @@ Rows Face::details(const Font& src) const
         out.emplace_back(tag, "Absent");
   return out;
 }
+bool Face::hasSvg(unsigned gid) const
+{
+  auto svg = hb_ot_color_glyph_reference_svg(hb_font_get_face(font.get()), gid);
+  bool present = hb_blob_get_length(svg) != 0;
+  hb_blob_destroy(svg);
+  return present;
+}
+
 Rows Face::glyphDetails(unsigned gid, const Image* strike) const
 {
   auto f = get();
   if (gid >= unsigned(f->num_glyphs))
     throw std::invalid_argument("Invalid glyph ID");
-  if (auto error = FT_Load_Glyph(f, gid, FT_LOAD_COLOR | FT_LOAD_NO_HINTING))
-    return {{"Glyph ID", to_string(gid)}, {"Load failed", "FreeType error " + to_string(error)}};
+  BaseGlyph base(f, gid);
+  if (base.error)
+    return {{"Glyph ID", to_string(gid)}, {"Load failed", "FreeType error " + to_string(base.error)}};
   auto slot = f->glyph;
   char glyphName[256] = {};
   bool named = FT_HAS_GLYPH_NAMES(f) && !FT_Get_Glyph_Name(f, gid, glyphName, sizeof glyphName);
@@ -251,14 +260,14 @@ Rows Face::glyphDetails(unsigned gid, const Image* strike) const
     FT_UInt id, index;
     if (FT_Get_Color_Glyph_Layer(f, gid, &id, &index, &it))
       out.emplace_back("COLRv0", to_string(it.num_layers) + " layers • CPAL #0");
-#if FREETYPE_MAJOR > 2 || FREETYPE_MINOR >= 11
-    FT_OpaquePaint root{};
-    if (FT_Get_Color_Glyph_Paint(f, gid, FT_COLOR_NO_ROOT_TRANSFORM, &root))
+#ifdef HAVE_FT_COLRV1
+    if (base.hasPaint)
     {
       FT_COLR_Paint p{};
-      auto desc = FT_Get_Paint(f, root, &p) && p.format == FT_COLR_PAINTFORMAT_COLR_LAYERS
-                      ? to_string(p.u.colr_layers.layer_iterator.num_layers) + " paint layers"
-                      : "Paint graph";
+      auto desc =
+          compatiblePaintApi(f) && FT_Get_Paint(f, base.root, &p) && p.format == FT_COLR_PAINTFORMAT_COLR_LAYERS
+              ? to_string(p.u.colr_layers.layer_iterator.num_layers) + " paint layers"
+              : "Paint graph";
       out.emplace_back("COLRv1", desc + " • CPAL #0");
     }
 #endif
@@ -272,6 +281,11 @@ Rows Face::glyphDetails(unsigned gid, const Image* strike) const
   if (strike->status == RasterStatus::Ready)
   {
     auto& g = *strike->inspection;
+    if (strike->colr)
+    {
+      out.emplace_back("Renderer", "FreeType + COLRv1");
+      out.emplace_back("Paint box", number(g.boxWidth) + " × " + number(g.boxHeight) + " px");
+    }
     out.emplace_back("Bitmap", to_string(strike->w) + " × " + to_string(strike->h) + " px");
     out.emplace_back("Left / top", number(g.left) + " / " + number(g.top) + " px");
   }

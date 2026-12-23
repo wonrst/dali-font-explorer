@@ -14,7 +14,7 @@ Each dependency retains its own license and copyright notices.
 | --- | --- | --- |
 | DALi Core, Adaptor and UI Foundation | Window, clipboard, controls, vector graphics and rendering | Apache-2.0, with separate notices for third-party components |
 | Fontconfig | Font discovery, matching and configuration | Fontconfig license, copyright © 2001, 2003 Keith Packard |
-| FreeType | Font faces, metrics, bitmaps and outlines | [FreeType License or GPLv2](https://freetype.org/license.html) |
+| FreeType | Font faces, metrics, bitmaps, outlines and COLR paint data | [FreeType License or GPLv2](https://freetype.org/license.html) |
 | HarfBuzz | Text shaping | MIT-style licenses |
 | ICU | Unicode properties, segmentation, normalization and emoji sequences | ICU and [Unicode](https://www.unicode.org/license.txt) terms and accompanying data notices for the installed release |
 

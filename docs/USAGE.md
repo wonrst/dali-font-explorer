@@ -25,6 +25,10 @@ ctest --test-dir build --output-on-failure
 
 데스크톱 빌드에서는 DALi의 `CanvasView`와 `CanvasRenderer::Shape`, Ubuntu용 UTF-8 클립보드를 지원하는 Adaptor를 사용합니다. 이 환경에서 아이콘과 윤곽선은 SDK에 포함된 ThorVG 지원을 이용합니다. 앱이 직접 요청하는 그래픽 모듈은 DALi뿐입니다.
 
+창과 입력, 텍스처 표시는 DALi 공개 API를 사용합니다. SDK의 앱 생성과 실행, 종료에는 `dali/devel-api/adaptor-framework/application.h`의 `Application`이 필요합니다. 기본 창은 `UiContext::Get().GetDefaultWindow()`로 가져옵니다.
+
+데스크톱과 헤드리스 빌드는 같은 COLRv1 렌더러를 사용합니다. CMake가 FreeType의 Paint, ColorStop, ClipBox API를 컴파일하고 링크해 지원 여부를 확인합니다. FreeType 2.13 이상을 권장하며 빌드와 실행에 같은 FreeType을 사용하세요. 전체 Noto Color Emoji COLRv1 파일이 있으면 `-DCOLRV1_TEST_FONT=/path/to/font.ttf`를 지정해 컬러 출력과 캐시 재사용을 검사할 수 있습니다.
+
 DALi 없이 엔진과 화면 데이터 모델만 검증할 수도 있습니다.
 
 ```bash
@@ -77,8 +81,9 @@ Python 3과 `fc-match`가 있으면 CLI 대조 테스트가 추가됩니다. `hb
 * `src/font`는 Fontconfig 패턴 참조와 독립 설정, FreeType Face와 HB 객체를 RAII로 관리합니다. 시스템 목록은 파일, 전체 FC index, variable 패턴 여부, variation 값으로 구분합니다. `src/unicode`는 ICU 기반 분석과 코드 생성을 담당합니다.
 * `src/ui`의 페이지는 화면 크기와 상태로 보이는 행, 셀, 이미지, 입력란과 클릭 동작을 만듭니다. `src/main.cpp`에서 단일 작업 스레드가 폰트와 분석 캐시를 소유합니다. 새 분석이 이전 요청을 대체합니다. 연속 스크롤에서는 진행 중인 결과를 표시한 다음 마지막 위치를 처리합니다. DALi AbsoluteLayout, View, Label, InputField, InputEditor를 재사용하며 Raw 비트맵은 PixelData와 Texture로 전달합니다.
 * 활성 Face, 최근 문자 검색 및 문자열 분석, 최대 12개 비교 요청을 유지합니다. 설정을 다시 로드하면 비교 캐시를 비웁니다. 설치·제거·교체 후 F5로 목록을 갱신합니다. 타일 캐시는 글리프 4MiB, 이모지 2MiB, Family 샘플 1MiB를 한도로 사용합니다.
-* Raw는 명시적 줄바꿈을 기준으로 문자열을 나눈 후 줄별 ICU Bidi 순서와 단순 Script 구간을 사용합니다. 자동 줄바꿈과 전체 문단 조판은 지원하지 않습니다. OpenType 표는 존재 여부와 바이트 크기를 보여 줍니다. 컬러 출력은 해당 글리프와 로컬 FreeType의 렌더링 지원에 달려 있습니다. 비트맵에는 윤곽선을 합성하지 않습니다.
-* **Glyphs**는 원래 글리프의 메트릭과 렌더링된 비트맵의 위치 및 크기를 구분합니다. CBDT와 COLRv0는 FreeType의 컬러 출력을 사용합니다. COLRv1은 FreeType의 ClipBox API가 있고 정적 글꼴의 모든 레이어가 단색 윤곽선이며 추가 클리핑이 필요 없을 때 지원합니다. 그라디언트, 변환, 합성 등 지원하지 않는 paint가 있으면 전체 글리프에 **Unsupported COLRv1 paint**를 표시합니다. Raw 결과는 다른 Face로 대체하지 않습니다.
+* Raw는 명시적 줄바꿈을 기준으로 문자열을 나눈 후 줄별 ICU Bidi 순서와 단순 Script 구간을 사용합니다. 자동 줄바꿈과 전체 문단 조판은 지원하지 않습니다. OpenType 표는 존재 여부와 바이트 크기를 보여 줍니다. 비트맵에는 윤곽선을 합성하지 않습니다.
+* **Glyphs**는 원래 글리프의 메트릭과 실제 비트맵의 위치 및 크기를 구분합니다. CBDT와 COLRv0는 FreeType의 컬러 출력을 사용합니다. **COLRv1**은 선택한 Face, 가변 축과 크기에서 CPAL 0과 전경색을 적용한 결과입니다. 확대 가이드는 알파가 남은 픽셀의 경계와 원래 advance를 사용합니다.
+* COLRv1은 단색, 선형·방사형 그라디언트(PAD), 레이어, 이동·배율·행렬 변환과 일부 합성을 지원합니다. Sweep이나 지원하지 않는 합성이 포함되면 글리프 전체를 **Unsupported COLRv1 paint**로 표시합니다. 한 글리프에 SVG와 COLRv1이 함께 있으면 Paint를 사용합니다. SVG 단독 글리프의 **Missing SVG hooks**는 별도 상태입니다.
 * Ubuntu X11에서는 앱이 클립보드 소유권을 갖습니다. 클립보드 관리자가 없으면 종료 후 복사한 내용이 사라집니다. 로컬 DALi Adaptor의 정보 로그에 복사하거나 붙여 넣은 내용이 포함될 수 있습니다. 로그를 공유하기 전에 확인하세요.
 * RGI 목록은 설치된 ICU의 Unicode 데이터와 함께 제공됩니다. 독립적인 최신 Emoji 데이터 갱신 기능은 없습니다. 잘못된 UTF-8은 엔진에서 오류로 반환합니다. U+0000이 포함된 문자열은 Builder에서 편집하고 escape 형식으로 복사하세요. 일반 클립보드의 내장 NUL은 지원하지 않습니다.
 * 설정 파일은 읽기 전용으로 앞 4 MiB까지 표시합니다. 사용자 설정은 별도 FcConfig의 매칭에만 적용되며 DALi와 설치 목록은 시스템 환경을 유지합니다.

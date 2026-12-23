@@ -294,7 +294,7 @@ std::shared_ptr<const Image> EmojiThumbnails::tile(unsigned gid)
   if (image->status == RasterStatus::Ready)
     return image;
   missingSvgHooks |= image->status == RasterStatus::MissingSvgHooks;
-  if (image->status != RasterStatus::Failed)
+  if (!image->retryable())
     failures.emplace(gid, image->status);
   return {};
 }

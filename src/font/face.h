@@ -70,6 +70,7 @@ enum class RasterStatus
   Unsupported,
   Failed,
   UnsupportedPaint,
+  OutOfMemory,
   MissingSvgHooks,
   Monochrome
 };
@@ -81,10 +82,11 @@ struct Image
   std::vector<Band> bands;
   std::shared_ptr<Inspection> inspection;
   RasterStatus status = RasterStatus::Ready;
+  bool colr = false;
+  bool retryable() const { return status == RasterStatus::Failed || status == RasterStatus::OutOfMemory; }
   const char* issue() const;
   Image(int w, int h, unsigned color, bool clear = false);
-  void blit(const FT_Bitmap& bitmap, double x, double y, double scale, unsigned foreground,
-            uint8_t opacity = 255);
+  void blit(const FT_Bitmap& bitmap, double x, double y, double scale, unsigned foreground);
 };
 struct Cell
 {
@@ -104,6 +106,7 @@ public:
   std::vector<Cell> cmap() const;
   Rows details(const Font&) const;
   Rows glyphDetails(unsigned gid, const Image* strike = nullptr) const;
+  bool hasSvg(unsigned gid) const;
   Shape preview(const std::string&, const Params&) const;
   Shape shape(const std::string&, const Params&) const;
   std::string axisInfo;

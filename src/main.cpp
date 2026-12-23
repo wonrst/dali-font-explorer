@@ -15,10 +15,9 @@
 #include <dali-ui-foundation/public-api/gradient/linear-gradient.h>
 #include <dali-ui-foundation/public-api/layouts/absolute-layout-params.h>
 #include <dali/devel-api/adaptor-framework/application.h>
-#include <dali/integration-api/adaptor-framework/trigger-event-factory.h>
-#include <dali/integration-api/adaptor-framework/trigger-event-interface.h>
 #include <dali/public-api/adaptor-framework/clipboard.h>
 #include <dali/public-api/adaptor-framework/timer.h>
+#include <dali/public-api/adaptor-framework/ui-context.h>
 #include <dali/public-api/adaptor-framework/window-data.h>
 #include <iostream>
 #include <limits>
@@ -49,7 +48,6 @@ class Worker
   std::optional<Frame> result;
   std::atomic<unsigned> revision{0};
   unsigned posted = 0, merged = 0, dropped = 0, done = 0;
-  TriggerEventFactory::TriggerEventPtr notify;
   bool stop = false;
   std::thread thread;
   void run()
@@ -94,7 +92,6 @@ class Worker
       if (task.version == revision)
       {
         result = std::move(out);
-        notify->Trigger();
         ++done;
       }
       else
@@ -104,7 +101,6 @@ class Worker
 
 public:
   Worker() : thread([this] { run(); }) {}
-  void connect(CallbackBase* callback) { notify = TriggerEventFactory::CreateTriggerEvent(callback); }
   void cancel()
   {
     std::lock_guard lock(mutex);
@@ -184,8 +180,9 @@ class App : public ConnectionTracker
   float scale = 1;
   int width = 0, height = 0, mx = 0, my = 0;
   bool resized = false, correctSize = false;
-  bool painting = false, dirty = false, waiting = false;
-  Clock::time_point due, hoverAt;
+  bool painting = false, waiting = false;
+  std::optional<Clock::time_point> submitAt;
+  Clock::time_point hoverAt;
   string hover;
   void place(View v, Rect a)
   {
@@ -750,19 +747,39 @@ void main(){
                                      frameNumber);
     }
   }
+  // Only the event thread touches DALi. Poll the result slot while a job is
+  // outstanding, otherwise sleep until the next debounce or tooltip deadline.
+  static constexpr unsigned pollInterval = 2;
+  bool updateTimer()
+  {
+    unsigned delay = pollInterval;
+    if (!waiting && !correctSize && !pendingCounts)
+    {
+      if (!submitAt && hover.empty())
+        return false;
+      auto next = submitAt.value_or(hoverAt);
+      if (!hover.empty())
+        next = std::min(next, hoverAt);
+      using namespace std::chrono;
+      delay = std::max(milliseconds(1), ceil<milliseconds>(next - Clock::now())).count();
+    }
+    if (timer.GetInterval() != delay)
+      timer.SetInterval(delay);
+    else if (!timer.IsRunning())
+      timer.Start();
+    return true;
+  }
   void submit()
   {
     state.zoom = std::min({state.zoom, std::max(80, width * 100 / 1100), std::max(80, height * 100 / 740)});
     scale = std::min({state.zoom / 100.f, width / 1100.f, height / 740.f});
     submitted = Clock::now();
     worker.request(state, round(width / scale), round(height / scale));
-    dirty = false;
+    submitAt.reset();
     waiting = true;
   }
   void receive()
   {
-    if (dirty || !waiting)
-      return;
     if (auto f = worker.take())
     {
       auto old = std::move(frame);
@@ -798,17 +815,17 @@ void main(){
       highlight.SetVisible(false);
     }
     if (!ms)
-    {
       submit();
-      return;
-    }
-    if (waiting)
+    else
     {
-      worker.cancel();
-      waiting = false;
+      if (waiting)
+      {
+        worker.cancel();
+        waiting = false;
+      }
+      submitAt = inputAt + std::chrono::milliseconds(ms);
     }
-    dirty = true;
-    due = inputAt + std::chrono::milliseconds(ms);
+    updateTimer();
   }
   void scrolled()
   {
@@ -823,6 +840,7 @@ void main(){
     }
     inputAt = Clock::now();
     submit();
+    updateTimer();
   }
   void scrollTo(const Scroll& sc, int next)
   {
@@ -906,8 +924,10 @@ void main(){
       counts();
       pendingCounts = false;
     }
-    if (dirty && Clock::now() >= due)
+    if (submitAt && Clock::now() >= *submitAt)
       submit();
+    else if (waiting)
+      receive();
     if (!hover.empty() && Clock::now() >= hoverAt)
     {
       int w = std::min({int(hover.size() * 8 + 24), 650, frame.w - 20});
@@ -925,7 +945,7 @@ void main(){
       tip.SetVisible(true);
       hover.clear();
     }
-    return true;
+    return updateTimer();
   }
   string under(int x, int y)
   {
@@ -960,6 +980,8 @@ void main(){
     if (hover.size() < 16)
       hover.clear();
     hoverAt = Clock::now() + std::chrono::milliseconds(hoverDelay);
+    if (!hover.empty())
+      updateTimer();
     return false;
   }
   void copy(string t)
@@ -1165,12 +1187,11 @@ void main(){
       schedule(45);
     }
   }
-  void init(Application a)
+  void init(Application)
   {
-    worker.connect(MakeCallback(this, &App::receive));
     gradient.SetStopNodes(
         {Ui::Gradient::StopNode(0, UiColor(theme::start)), Ui::Gradient::StopNode(1, UiColor(theme::end))});
-    win = a.GetWindow();
+    win = UiContext::Get().GetDefaultWindow();
     win.SetClass("DALi Font Explorer", "dali-font-explorer");
     win.SetMinimumSize(Window::WindowSize(1100, 740));
     win.SetBackgroundColor(UiColor(base).GetRgba());
@@ -1210,6 +1231,8 @@ void main(){
     tip.SetTextOverflowMode(Text::OverflowMode::ELLIPSIS);
     tip.SetVerticalTextAlignment(Text::Alignment::CENTER);
     root.Add(tip);
+    timer = Timer::New(pollInterval);
+    timer.TickSignal().Connect(this, &App::tick);
     win.ResizedSignal().Connect(this, &App::resize);
     win.TouchEventSignal().Connect(this, &App::touch);
     root.WheelEventSignal().Connect(this, &App::wheel);
@@ -1218,9 +1241,6 @@ void main(){
     width = size.width;
     height = size.height;
     schedule();
-    timer = Timer::New(20);
-    timer.TickSignal().Connect(this, &App::tick);
-    timer.Start();
   }
 
 public:

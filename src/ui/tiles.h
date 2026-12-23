@@ -34,8 +34,7 @@ public:
     ++profile::stats.misses;
     auto img = std::make_shared<const Image>(raster());
     auto size = entryBytes(img->data.capacity(), key);
-    if (size > budget || img->status == RasterStatus::Failed ||
-        (!cacheIssues && img->status != RasterStatus::Ready))
+    if (size > budget || img->retryable() || (!cacheIssues && img->status != RasterStatus::Ready))
       return img;
     trim(budget - size);
     auto item = entries.emplace(std::move(key), Entry{std::move(img), size, {}}).first;

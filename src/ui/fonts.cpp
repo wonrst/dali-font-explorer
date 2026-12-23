@@ -351,7 +351,8 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
   int target = device(f.size(), s.zoom), pw = device(w, s.zoom), height = device(ph, s.zoom);
   auto previewKey = std::make_tuple(pw, height, s.zoom, p.bg, p.fg, p.baseline, p.metrics);
   auto raw = preview.image.lock();
-  if (!raw || preview.key != previewKey || preview.text != s["text"] || preview.language != s["lang"])
+  if (!raw || raw->retryable() || preview.key != previewKey || preview.text != s["text"] ||
+      preview.language != s["lang"])
   {
     Params params;
     params.language = s["lang"];
@@ -374,7 +375,9 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
     preview = {raw, previewKey, s["text"], params.language, result.glyphs.size(), result.missing, clipped};
   }
   f.text({x, y, w - 233, 31},
-         "RAW   /   FreeType + HarfBuzz" + string(preview.clipped ? "    •    clipped" : ""), 13, accent, true);
+         string("RAW   /   FreeType + HarfBuzz") + (raw->colr ? " + COLRv1" : "") +
+             (preview.clipped ? "    •    clipped" : ""),
+         13, accent, true);
   f.inspect({x, y, w - 233, 31}, "Input sequence",
             sequence(s["text"]) + "\nCoverage and visible output alone do not prove sequence support. Check "
                                   "Shaping for individual glyphs.");
@@ -461,7 +464,7 @@ void Workspace::glyphs(Frame& f, Rect r, const Font&, Face& face)
     int width = device(area.w, s.zoom), height = device(area.h, s.zoom);
     auto p = f.paint();
     auto key = std::make_tuple(s.gid, width, height, p.bg, p.fg, p.grid, p.outline);
-    if (!inspection || key != inspectionKey)
+    if (!inspection || inspection->retryable() || key != inspectionKey)
     {
       inspection = std::make_shared<const Image>(glyphImage(face, s.gid, width, height, p, true));
       inspectionKey = key;
@@ -521,6 +524,7 @@ void Workspace::glyphs(Frame& f, Rect r, const Font&, Face& face)
         string label = tile->status == RasterStatus::UnsupportedPaint  ? "COLRv1!"
                        : tile->status == RasterStatus::MissingSvgHooks ? "SVG!"
                        : tile->status == RasterStatus::Unsupported     ? "Format!"
+                       : tile->status == RasterStatus::OutOfMemory     ? "Memory!"
                        : tile->status == RasterStatus::Failed          ? "Error"
                        : c.cp >= 0 && u_isUWhiteSpace(c.cp)            ? "Space"
                                                                        : "Empty";
@@ -553,10 +557,10 @@ void Workspace::glyphs(Frame& f, Rect r, const Font&, Face& face)
   w -= grid + 12;
   int ph = std::clamp(h / 3, 70, 215);
   inspectBitmap({x, y, w, ph});
-  f.text({x, y + ph, w, 24},
-         inspection->inspection->path.empty() ? "Origin  •  advance  •  base box"
-                                              : "Origin  •  advance  •  base box  •  outline",
-         12, dim, false, true);
+  auto guides = inspection->colr                       ? "COLRv1  •  origin  •  advance  •  paint box"
+                : inspection->inspection->path.empty() ? "Origin  •  advance  •  base box"
+                                                       : "Origin  •  advance  •  base box  •  outline";
+  f.text({x, y + ph, w, 24}, guides, 12, dim, false, true);
   f.hit(
       {x, y, w, ph + 24}, [](State& v) { v.toggles.insert("enlarge"); },
       "Click to enlarge the glyph and its metric guides");
