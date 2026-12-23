@@ -21,7 +21,7 @@ ctest --test-dir build --output-on-failure
 |---|---|
 | `dali3-ui-foundation`, `dali3-adaptor` | DALi 창, 레이아웃, 입력, Label, 그래픽. `Actor::SetLanguage`와 `Label::SetFontVariation`을 제공하는 SDK |
 | `fontconfig`, `freetype2`, `harfbuzz` | 시스템 폰트와 매칭, Face 및 비트맵, OpenType 셰이핑 |
-| `icu-uc >= 70` | Unicode 속성, 분할, 양방향 처리, 정규화, RGI 이모지 |
+| `icu-uc >= 70` | Unicode 속성, 분할, 양방향 처리, 정규화, 문자 이름 |
 
 데스크톱 빌드에서는 DALi의 `CanvasView`와 `CanvasRenderer::Shape`, Ubuntu용 UTF-8 클립보드를 지원하는 Adaptor를 사용합니다. 이 환경에서 아이콘과 윤곽선은 SDK에 포함된 ThorVG 지원을 이용합니다. 앱이 직접 요청하는 그래픽 모듈은 DALi뿐입니다.
 
@@ -47,10 +47,21 @@ Python 3과 `fc-match`가 있으면 CLI 대조 테스트가 추가됩니다. `hb
 |---|---|
 | **Fonts** | Family, 스타일, 파일 경로와 문자, Mono, Color, Variable 조건을 조합합니다. **Advanced filters**에서 Fontconfig weight 이름이나 수치(Regular 80), 포맷, 지원 언어를 지정합니다. 왼쪽 목록은 조건에 맞는 Family를 보여 줍니다. Family를 누르면 일치하는 첫 Face가 열리며, 스타일 행에서는 같은 Family의 다른 Face도 선택할 수 있습니다. ✓ 표시는 일치하는 스타일입니다. **Details → File faces & instances**는 같은 파일에 등록된 Face와 인스턴스를 모읍니다. |
 | **Fallback** | Family 또는 Alias를 입력하고 **Advanced**에서 Fontconfig의 weight, width, slant와 Trim을 조절합니다. 기본값은 80, 100, 0입니다. **Charset**은 입력 문자 집합을 요청에 추가하고 **Trim**은 정렬 후보 중 커버리지를 늘리지 않는 항목을 제거합니다. **Pipeline**은 요청, 설정 치환, 기본값 추가, 최적 Face를 요약합니다. **Full pattern**에서 셀이나 단계 제목을 누르면 값과 타입, 바인딩을 볼 수 있습니다. 치환된 Family 우선순위와 **Candidates**의 실제 정렬 순서는 다를 수 있습니다. **Candidates**에서 후보를 선택해 파일, Index, 언어, 커버리지와 단독 셰이핑을 확인하고 **Open face**로 이동합니다. |
-| **Unicode** | **String Inspector → Code points**에서 바이트, UTF-16 단위, 코드 포인트, 확장 자소 클러스터 수와 오프셋을 확인합니다. **Show invisibles**는 표시만 바꿉니다. **Graphemes & runs**는 자소, Script 속성 구간과 논리적 Bidi 구간을 분리합니다. **Characters**에서는 `U+1F600`, `0x1F600`, 실제 문자나 영문 이름을 검색합니다. **All**로 미할당과 surrogate를 포함한 전체 범위를 열 수 있습니다. **Characters**와 **Emoji**는 Grid로 전환할 수 있습니다. 이모지 격자는 컬러 폰트의 실제 단일 글리프를 우선하며 목록과 확대 보기는 DALi Label로 그립니다. 예제와 ICU RGI에 동일한 코드 포인트 열이 있으면 출처를 함께 표시합니다. |
+| **Unicode** | **String Inspector → Code points**에서 바이트, UTF-16 단위, 코드 포인트, 확장 자소 클러스터 수와 오프셋을 확인합니다. **Show invisibles**는 표시만 바꿉니다. **Graphemes & runs**는 자소, Script 속성 구간과 논리적 Bidi 구간을 분리합니다. **Characters**에서는 `U+1F600`, `0x1F600`, 실제 문자나 영문 이름을 검색합니다. **All**로 미할당과 surrogate를 포함한 전체 범위를 열 수 있습니다. **Characters**와 **Emoji**는 Grid로 전환할 수 있습니다. 이모지 격자는 컬러 폰트의 실제 단일 글리프를 우선하며 목록과 확대 보기는 DALi Label로 그립니다. Emoji 18.0 카탈로그에서 이름, 코드 포인트 열, 그룹, 도입 버전과 표기 형식을 조합해 검색합니다. 격자의 출처는 확대 보기 밑에 표시합니다. |
 | **Shaping** | 기본적으로 선택된 Face를 사용합니다. **Advanced**에서 파일과 전체 Index를 직접 지정하거나 **Pin**으로 고정하고 **Auto**로 해제합니다. Script는 `Latn`, `Arab` 등 4자 코드, 방향은 `ltr`, `rtl`, `ttb`, `btt`, 레벨은 0–2입니다. 기능 버튼은 기본 → 꺼짐 → 켜짐 순으로 바뀝니다. `liga=0,kern=0` 형식도 지원합니다. 결과 행을 누르면 실제 글리프 메트릭이 열립니다. |
 | **FontConfig** | 버전, 폰트·캐시 디렉터리, 설정 목록, 환경 변수와 시스템·앱 패턴 수를 확인합니다. **Rule files**에서 파일명이나 XML 내용을 검색합니다. 텍스트 검색만으로 규칙의 실행 여부를 판정할 수 없습니다. **Custom configuration**에서 완전한 XML 경로를 넣고 **Load & use**를 누릅니다. **Compare with System**은 Fallback의 같은 입력으로 Family 우선순위, 매칭, 글리프와 후보 순서를 비교합니다. **System**으로 돌아가도 설정은 남습니다. **Unload**로 해제합니다. |
 | **Settings** | 현재 UI 서체와 배율을 확인합니다. Reset to 100%로 배율을 복원하고 Refresh fonts로 시스템 목록을 새로 읽습니다. |
+
+### 이모지 조합 확인
+
+**Fonts → Sequences**에서 선택한 Face로 입력 전체를 한 번에 셰이핑합니다. 폰트가 단색이어도 사용할 수 있습니다. **Glyphs**에서는 한 글리프의 윤곽과 메트릭을 확인합니다.
+
+* 이름, 실제 문자열이나 `U+1F469 200D 1F4BB`를 검색합니다. **Type**에서 ZWJ, 국가 깃발(Flag), 지역 깃발(Tag), 키캡 등을 고릅니다. **Skin tones**는 피부색을 포함하는 ZWJ 조합까지, **Modifier**는 공식 Modifier Sequence만 보여 줍니다.
+* 기본 목록과 **Versions**의 분모는 fully-qualified 입력입니다. 버전 행을 누르면 그 버전에 추가된 항목만 보입니다. **Fully-qualified** 메뉴에서 다른 표기와 **VS15 / VS16**을 볼 수 있습니다. 별도의 Emoji 버전이 없는 표준 변형에는 버전을 표시하지 않습니다.
+* **Custom**에 실제 문자열 또는 `U+`로 시작하는 공백 구분 16진수 열을 입력합니다. 입력은 최대 256개 코드 포인트입니다. 표준 변형이 있는 문자에서는 Base, VS15, VS16 칸을 눌러 각각의 결과를 봅니다. **No UVS**는 명시적인 cmap 변형 매핑이 없다는 뜻입니다. 같은 글리프가 나와도 선택자가 무시됐다고 단정할 수 없습니다.
+* **Single**과 **Multiple**은 HarfBuzz 출력 개수입니다. 같은 대체 글리프를 여러 입력에 쓸 수도 있고, 여러 글리프를 겹쳐 표현할 수도 있습니다. **Missing**은 GID 0이 관측된 경우입니다. 출력이 없거나 폭이 0인 글리프와 기본 무시 문자가 섞여 모호한 경우는 **Unclear**로 따로 셉니다.
+* 목록과 확대 보기는 지정한 Face로만 그립니다. 색상, 빈 비트맵, SVG 또는 COLRv1 페인트 미지원 등은 실제로 그려 본 결과입니다. Unicode → Emoji의 시스템 폰트 대체 결과와 다를 수 있습니다.
+* **Report**는 입력, Face와 셰이핑 조건, 글리프별 바이트 클러스터, 이동량, 오프셋, 래스터 결과를 복사합니다. GID 버튼은 **Glyphs**로, **Shape →**는 같은 폰트와 문자열로 **Shaping**을 엽니다. 언어, Script, 방향, Feature와 클러스터 수준은 Shaping과 공유합니다. 축은 Fonts에서 선택한 값을 사용합니다.
 
 ### 재현하기 좋은 분석 흐름
 
@@ -85,5 +96,16 @@ Python 3과 `fc-match`가 있으면 CLI 대조 테스트가 추가됩니다. `hb
 * **Glyphs**는 원래 글리프의 메트릭과 실제 비트맵의 위치 및 크기를 구분합니다. CBDT와 COLRv0는 FreeType의 컬러 출력을 사용합니다. **COLRv1**은 선택한 Face, 가변 축과 크기에서 CPAL 0과 전경색을 적용한 결과입니다. 확대 가이드는 알파가 남은 픽셀의 경계와 원래 advance를 사용합니다.
 * COLRv1은 단색, 선형·방사형 그라디언트(PAD), 레이어, 이동·배율·행렬 변환과 일부 합성을 지원합니다. Sweep이나 지원하지 않는 합성이 포함되면 글리프 전체를 **Unsupported COLRv1 paint**로 표시합니다. 한 글리프에 SVG와 COLRv1이 함께 있으면 Paint를 사용합니다. SVG 단독 글리프의 **Missing SVG hooks**는 별도 상태입니다.
 * Ubuntu X11에서는 앱이 클립보드 소유권을 갖습니다. 클립보드 관리자가 없으면 종료 후 복사한 내용이 사라집니다. 로컬 DALi Adaptor의 정보 로그에 복사하거나 붙여 넣은 내용이 포함될 수 있습니다. 로그를 공유하기 전에 확인하세요.
-* RGI 목록은 설치된 ICU의 Unicode 데이터와 함께 제공됩니다. 독립적인 최신 Emoji 데이터 갱신 기능은 없습니다. 잘못된 UTF-8은 엔진에서 오류로 반환합니다. U+0000이 포함된 문자열은 Builder에서 편집하고 escape 형식으로 복사하세요. 일반 클립보드의 내장 NUL은 지원하지 않습니다.
+* Emoji 카탈로그는 오프라인 정적 데이터입니다. 문자 이름, 속성, 자소 경계와 정규화는 설치된 ICU 기준이므로 최신 이모지가 미할당으로 보일 수 있습니다. 잘못된 UTF-8은 엔진에서 오류로 반환합니다. U+0000이 포함된 문자열은 Builder에서 편집하고 escape 형식으로 복사하세요. 일반 클립보드의 내장 NUL은 지원하지 않습니다.
 * 설정 파일은 읽기 전용으로 앞 4 MiB까지 표시합니다. 사용자 XML은 별도 FcConfig로 읽습니다. 상대 파일 경로는 앱의 작업 디렉터리 기준이며 폰트 디렉터리와 include는 XML을 따릅니다. include 경고가 뜨면 **Rule files**와 Fontconfig 진단을 확인하세요. 최상위 파일의 보조 검사로 모든 하위 규칙의 로드를 보장할 수는 없습니다. 활성 설정은 Fallback, Environment와 Rule files에 적용됩니다. Fonts 목록과 DALi Label은 시스템 환경을 유지하며 Shaping Auto는 선택한 Face를 사용합니다.
+
+
+## Emoji 카탈로그 갱신
+
+[Unicode의 정식 릴리스](https://www.unicode.org/releases/)와 [UTS #51](https://www.unicode.org/reports/tr51/)을 확인합니다. [Emoji 디렉터리](https://www.unicode.org/Public/18.0.0/emoji/)의 `emoji-test.txt`, `emoji-sequences.txt`, `emoji-zwj-sequences.txt`와 [UCD의 변형 목록](https://www.unicode.org/Public/18.0.0/ucd/emoji/emoji-variation-sequences.txt)을 같은 외부 디렉터리에 저장합니다. 네 파일의 버전은 일치해야 합니다.
+
+```bash
+python3 tools/generate-emoji.py /path/to/unicode-emoji-files
+```
+
+생성기는 `emoji-test.txt` 순서와 E 버전을 보존하고 RGI 집합을 교차 확인합니다. 입력 SHA-256은 `src/unicode/emoji-data.inc` 상단에 기록됩니다. 버전을 올릴 때는 공식 집계와 출력 개수를 비교하고 테스트 기대값, 문서와 [라이선스 고지](../THIRD_PARTY_NOTICES.md)를 함께 갱신하세요. 일반 빌드와 실행에는 원본 파일, 생성 도구나 네트워크가 필요 없습니다.

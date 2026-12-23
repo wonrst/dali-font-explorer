@@ -298,9 +298,11 @@ double previewScale(const Face& face, int height, int targetPixels)
   return std::min(natural, (height - 8.) / std::max(1., (m.ascender - m.descender) / 64.));
 }
 Image render(const Face& face, const Shape& shape, int w, int h, const Paint& p, int targetPixels,
-             double positionScale, int inset)
+             double positionScale, int inset, std::vector<GlyphRaster>* output)
 {
-  Image image(w, h, p.bg, p.baseline || p.metrics);
+  if (output)
+    output->clear();
+  Image image(w, h, p.bg, p.baseline || p.metrics || p.transparent);
   auto f = face.get();
   auto m = f->size->metrics;
   double asc = m.ascender / 64., desc = m.descender / 64.;
@@ -334,6 +336,8 @@ Image render(const Face& face, const Shape& shape, int w, int h, const Paint& p,
       if (x > w + 2 * face.pixels() || y > h + 2 * face.pixels() || y < -2 * face.pixels())
         break;
       auto raster = load(face, g.id, p.fg);
+      if (output)
+        output->push_back({raster.status, raster.bitmap.pixel_mode == FT_PIXEL_MODE_BGRA, raster.isColr()});
       image.colr |= raster.isColr();
       if (raster.status != RasterStatus::Ready && raster.status != RasterStatus::Empty && !image.retryable())
         image.status = raster.status;

@@ -4,6 +4,7 @@
 #pragma once
 #include "theme.h"
 #include "tiles.h"
+#include "unicode/emoji.h"
 #include <array>
 #include <functional>
 #include <optional>
@@ -27,7 +28,8 @@ enum FontTab
 {
   PreviewTab,
   GlyphsTab,
-  DetailsTab
+  DetailsTab,
+  SequencesTab
 };
 enum UnicodeTab
 {
@@ -82,7 +84,7 @@ struct State
   int supporting = -1;
   string supportError;
   StringSection stringSection = CodePoints;
-  int emojiIndex = 0;
+  int emojiIndex = 0, seqIndex = 0;
   int cp = 0x41, glyphCp = -1, gid = -1, point = 0, zoom = 100, candidate = 0;
   bool on(const string& key) const { return toggles.count(key); }
   string& operator[](const string& key) { return input[key]; }
@@ -217,12 +219,42 @@ struct EmojiThumbnails
   std::map<unsigned, RasterStatus> failures;
   static constexpr int unknown = -2, label = -1;
   std::vector<int> glyphs;
-  std::shared_ptr<const Image> get(int index, const string& text);
+  std::shared_ptr<const Image> get(int index, const string& text, bool qualified = true);
   RasterStatus probe();
 
 private:
   int shape(const string&) const;
   std::shared_ptr<const Image> tile(unsigned gid);
+};
+
+enum class SequenceStatus : uint8_t
+{
+  Single,
+  Multiple,
+  Missing,
+  Indeterminate
+};
+SequenceStatus sequenceStatus(const Shape&, const string& text);
+std::vector<string> emojiOptions(const string& key);
+const char* statusName(SequenceStatus status);
+Image sequenceTile(Face&, const Params&, const string&, unsigned color);
+void emojiFilter(Frame&, Rect, const string& key, const string& label);
+struct SequenceScan
+{
+  string key;
+  std::vector<SequenceStatus> results;
+  using Counts = std::array<int, 4>;
+  std::map<string, Counts> versions;
+  void analyze(Face& face, const Params& params);
+  struct Preview
+  {
+    Shape shape;
+    std::vector<GlyphRaster> raster;
+    std::shared_ptr<const Image> image;
+    string text;
+  };
+  std::vector<Preview> previews;
+  unsigned foreground = 0;
 };
 
 struct Workspace
@@ -239,6 +271,8 @@ struct Workspace
   size_t matchCount = 0;
   string filterKey;
   Tiles gridTiles{4 * 1024 * 1024}, samples{1024 * 1024};
+  std::weak_ptr<const Image> familyStrip;
+  std::tuple<string, string, int, int> stripKey;
   // Reuse the current preview during family scrolling without keeping off-page textures alive.
   struct Preview
   {
@@ -269,11 +303,9 @@ struct Workspace
   int mappedPoint = -1;
   icu::UnicodeSet unicodeResults;
   string unicodeKey;
-  std::vector<string> emoji;
-  size_t examples = 0;
-  std::set<string> rgiExamples;
+  SequenceScan scan;
   string emojiKey;
-  bool emojiReady = false, probed = false;
+  bool probed = false;
   std::vector<int> emojiHits;
   EmojiThumbnails thumbnails;
   struct Probe
@@ -292,7 +324,9 @@ struct Workspace
     std::weak_ptr<const Image> pixels;
   };
   std::vector<EmojiRow> emojiRows;
-  void emojiGrid(Frame&, Rect);
+  void filterEmoji(State&, bool raw);
+  void emojiGrid(Frame&, Rect, const Params* raw = nullptr);
+  void sequences(Frame&, Rect, const Font&, Face&);
   Analysis analysis;
   string analyzedText;
   string matchKey;

@@ -89,8 +89,15 @@ void State::reset(const string& key)
     first["choice"] = 0;
   else if (key == "rules")
     first["files"] = first["xml"] = 0;
-  else if (key == "emoji")
+  else if (key.rfind("emoji", 0) == 0)
     first["emoji"] = first["emojiGrid"] = 0;
+  else if (key == "seqCustom")
+    first["seqInfo"] = 0;
+  else if (key.rfind("seq", 0) == 0)
+  {
+    toggles.erase("customSeq");
+    first["seqGrid"] = first["seqList"] = first["seqInfo"] = 0;
+  }
   else if (key == "family" || key == "lang")
     candidate = first["candidates"] = 0;
   if (key == "compare" || key == "family" || key == "lang" || key == "text" || key == "size" ||
@@ -121,6 +128,7 @@ void State::chooseFont(const string& id)
   if (fontId != id)
   {
     gid = -1;
+    first["seqInfo"] = 0;
     toggles.erase("enlarge");
     input["axes"] = "";
     if (!pinned("B"))
@@ -166,6 +174,11 @@ void Frame::toggle(Rect r, const string& title, const string& key)
           v.toggles.insert(key);
         if (key == "mono" || key == "color" || key == "variable")
           v.reset("search");
+        if (key == "customSeq")
+        {
+          v.first["seqInfo"] = 0;
+          v.toggles.erase("seqVersions");
+        }
         if (key == "byId")
         {
           v.first["glyphs"] = 0;
@@ -339,6 +352,7 @@ Face& Workspace::face(const Font& f, int px, const string& axes)
   {
     auto next = std::make_unique<Face>(f, px, axes);
     gridTiles.clear();
+    scan = {};
     inspection.reset();
     preview = {};
     shaped = {};
@@ -401,6 +415,7 @@ void Workspace::refresh(State& s)
     s.supportError.clear();
     filterKey.clear();
     samples.clear();
+    familyStrip.reset();
     thumbnails = {};
     emojiRows.clear();
     emojiProbes.clear();
@@ -418,6 +433,7 @@ void Workspace::refresh(State& s)
   cells.clear();
   info.clear();
   gridTiles.clear();
+  scan = {};
   shaped = {};
 }
 FcConfig* Workspace::current(const State& s)
@@ -428,11 +444,15 @@ void Workspace::choices(Frame& f, Rect r)
 {
   auto& s = f.s;
   bool family = s.choice == "family";
-  f.text({r.x, r.y, 240, 36}, "Choose " + s.choice, 20, fg, true);
+  auto options = emojiOptions(s.choice);
+  bool catalogChoice = !options.empty();
+  f.text({r.x, r.y, 240, 36}, catalogChoice ? "Select filter" : "Choose " + s.choice, 20, fg, true);
   f.field({r.x + 245, r.y, r.w - 345, 36}, "choice", "Filter choices");
   f.btn({r.x + r.w - 90, r.y, 90, 36}, "Cancel", [](State& v) { v.choice.clear(); });
   std::vector<string> choices;
-  if (family)
+  if (catalogChoice)
+    choices = options;
+  else if (family)
   {
     choices = {"sans-serif", "serif", "monospace"};
     for (auto& font : catalog.fonts)
@@ -460,7 +480,7 @@ void Workspace::choices(Frame& f, Rect r)
     f.text({b.x + 14, b.y, b.w - 20, 37}, t.empty() ? "System default" : t, 16);
     f.hit(
         b,
-        [t](State& v)
+        [t = catalogChoice && t == options.front() ? string{} : t](State& v)
         {
           auto k = v.choice == "sample" ? "text" : v.choice == "language" ? "lang" : v.choice;
           if (k == "text")
@@ -474,6 +494,16 @@ void Workspace::choices(Frame& f, Rect r)
             }
             else
               v[k] = t;
+            if (k == "seqGroup" || k == "emojiGroup")
+            {
+              auto form = k.substr(0, k.size() - 5) + "Form";
+              if (t == "Component")
+                v[form] = "component";
+              else if (v[form] == "component")
+                v[form].clear();
+            }
+            if ((k == "seqForm" || k == "emojiForm") && v[k.substr(0, k.size() - 4) + "Group"] == "Component")
+              v[k.substr(0, k.size() - 4) + "Group"].clear();
             v.reset(k);
           }
           v.choice.clear();
@@ -588,11 +618,14 @@ Frame Workspace::build(State state, int width, int height)
       !s.choice.empty())
   {
     thumbnails.face.reset();
-    emojiRows.clear();
+    if (s.page != Fonts || s.tab[Fonts] != SequencesTab)
+      emojiRows.clear();
     // A List/Grid toggle usually returns immediately to the same viewport.
     if (s.page != Unicode || s.tab[Unicode] != EmojiTab)
       thumbnails.tiles.setBudget(EmojiThumbnails::smallBudget);
   }
+  if (s.page != Fonts || s.tab[Fonts] != SequencesTab)
+    gridTiles.setBudget(4 * 1024 * 1024);
   auto chosen = selectedFont(s);
   if (s.supporting >= 0)
   {

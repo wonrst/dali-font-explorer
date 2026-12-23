@@ -139,7 +139,7 @@ void scalability()
       {
         int items = dataset == "unicode"  ? w.unicodeResults.size()
                     : dataset == "glyphs" ? int(w.cells.size())
-                    : dataset == "emoji"  ? int(w.emoji.size())
+                    : dataset == "emoji"  ? int(w.emojiHits.size())
                                           : count;
         std::cout << "rows " << sc.maximum + sc.count << " labels " << frame.labels.size() << " plates "
                   << frame.plates.size() << " images " << frame.images.size() << "\n";

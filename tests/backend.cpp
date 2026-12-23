@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "font/face.h"
+#include "unicode/emoji.h"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -126,14 +127,24 @@ void strings()
   require(exports[8].second == "\"\\uD83D\\uDE00\\u0041\"" &&
               exports[6].second == "u8\"\\xF0\\x9F\\x98\\x80\\x41\"",
           "escaped bytes and JSON");
-  auto list = emojiSequences();
-  require(std::find(list.begin(), list.end(), "👩‍💻") != list.end(), "ICU RGI");
+  require(code(0) == "U+0000" && code(0x10ffff) == "U+10FFFF" && hex(0xfe0f, 6) == "00FE0F",
+          "scalar formatting");
+  auto list = searchEmoji("");
+  require(list.size() == 3963 && emojiCount() == 5779 && searchEmoji("", {}, "18.0").size() == 19,
+          "Emoji 18.0 release totals");
+  require(searchEmoji("U+1F469 200D 1F4BB") == searchEmoji("👩‍💻") &&
+              searchEmoji("woman technologist").size() == 6,
+          "whole sequence and name search");
+  require(searchEmoji("", {}, {}, "VS15 / VS16").size() == 742 &&
+              searchEmoji("", {}, {}, "component").size() == 9,
+          "variation pairs and components");
+  require(searchEmoji("cracking face", {}, "18.0") == searchEmoji("1FAEB"), "new emoji");
   auto start = Clock::now();
   auto hits = characters("GRINNING FACE", "Emoticons", "", "So", true);
   require(hits.contains(0x1f600), "name filter");
   require(!characters("ARABIC", "", "Arabic", "Lo", false).isEmpty(), "Arabic filter");
-  std::cout << "Unicode " << unicodeVersion() << ", " << list.size() << " RGI, 2 searches " << ms(start)
-            << " ms\n";
+  std::cout << "Unicode " << unicodeVersion() << ", " << list.size() << " fully-qualified, 2 searches "
+            << ms(start) << " ms\n";
   start = Clock::now();
   auto large = analyze(string(50000, 'a') + "😀");
   require(large.clusters.size() == 50001 && large.units == 50002, "long");

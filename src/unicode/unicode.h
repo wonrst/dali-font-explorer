@@ -46,7 +46,6 @@ Rows encodings(const std::string& text);
 icu::UnicodeSet characters(const std::string& query, const std::string& block, const std::string& script,
                            const std::string& category, bool emoji, bool all = false);
 bool matchesName(int cp, const std::string& folded);
-std::vector<std::string> emojiSequences();
 std::string fromCodes(const std::string&);
 std::string changePoint(const std::string&, int index, int delta);
 } // namespace explorer

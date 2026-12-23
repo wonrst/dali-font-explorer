@@ -12,6 +12,11 @@ struct Params
 {
   std::string language, script, direction, features, axes;
   int pixels = 34, level = 0;
+  // File, face index, ppem and axes belong to the active Face.
+  std::string shapeKey() const
+  {
+    return language + '\0' + script + '\0' + direction + '\0' + features + '\0' + std::to_string(level);
+  }
 };
 struct Glyph
 {
@@ -74,6 +79,11 @@ enum class RasterStatus
   MissingSvgHooks,
   Monochrome
 };
+struct GlyphRaster
+{
+  RasterStatus status;
+  bool color, colr;
+};
 struct Image
 {
   int w, h;
@@ -118,11 +128,11 @@ private:
 struct Paint
 {
   uint32_t bg = 0xffffff, fg = 0x202b41;
-  bool baseline = false, metrics = false, grid = false, outline = false;
+  bool baseline = false, metrics = false, grid = false, outline = false, transparent = false;
 };
 double previewScale(const Face& face, int height, int targetPixels = 0);
 Image render(const Face&, const Shape&, int width, int height, const Paint&, int targetPixels = 0,
-             double positionScale = 1, int inset = 12);
+             double positionScale = 1, int inset = 12, std::vector<GlyphRaster>* output = nullptr);
 Image glyphImage(const Face&, unsigned gid, int width, int height, const Paint&, bool inspect = false,
                  int padding = 6);
 // Transparent premultiplied color only. An outline fallback is not a color thumbnail.

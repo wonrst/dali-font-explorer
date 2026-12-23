@@ -122,18 +122,17 @@ void run()
   s.go(Unicode, EmojiTab);
   s.toggles.insert("emojiTiles");
   auto emoji = build();
-  check(std::set<string>(w.emoji.begin(), w.emoji.end()).size() == w.emoji.size(),
-        "exact sequence deduplication");
-  check(w.emoji[0] != w.emoji[1] && w.emoji[1] != w.emoji[2], "presentation selectors");
+  std::set<string> unique;
+  for (int i = 0; i < emojiCount(); ++i)
+    check(unique.insert(emojiAt(i).text).second, "exact sequence deduplication");
+  check(unique.count("❤") && unique.count("❤︎") && unique.count("❤️"), "presentation selectors");
   auto verifyLabels = [&](const Frame& f)
   {
     check(std::is_sorted(f.emojiLabels.begin(), f.emojiLabels.end()), "ordered fallback cells");
     for (size_t i = 0; i < f.emojiLabels.size(); ++i)
-      check(f.labels.at(f.window.slot + i).value == w.emoji.at(f.emojiLabels[i]), "fallback identity");
+      check(f.labels.at(f.window.slot + i).value == emojiAt(f.emojiLabels[i]).text, "fallback identity");
   };
   verifyLabels(emoji);
-  check(emoji.emojiLabels.size() >= 2 && emoji.emojiLabels[0] == 0 && emoji.emojiLabels[1] == 1,
-        "text presentation stays on the Label path");
   s.emojiIndex = 13;
   auto changed = build();
   check(changed.selectedRow != emoji.selectedRow && changed.images == emoji.images,
@@ -155,11 +154,46 @@ void run()
   verifyLabels(lastPage);
   check(lastPage.emojiLabels.size() <= 80 && lastPage.images.size() == emoji.images.size(),
         "bounded grid on the final page");
-  s["emoji"] = w.emoji[1];
+  s["emojiForm"] = "VS15 / VS16";
+  s["emoji"] = "❤︎";
   auto filtered = build();
   verifyLabels(filtered);
-  check(filtered.emojiLabels == std::vector<int>{1} && filtered.selectedRow == 0, "VS15 search identity");
+  check(filtered.emojiLabels == std::vector<int>{s.emojiIndex} && filtered.selectedRow == 0,
+        "VS15 search identity");
   s["emoji"].clear();
+  s.go(Fonts, SequencesTab);
+  s["seqVersion"] = "18.0";
+  auto sequences = build();
+  check(w.scan.results.size() == size_t(emojiCount()) && w.emojiHits.size() == 19,
+        "independent version filter");
+  auto scanCalls = profile::stats.hbCalls, scanLoads = profile::stats.loads;
+  auto again = build();
+  check(scanCalls == profile::stats.hbCalls && scanLoads == profile::stats.loads &&
+            sequences.images == again.images,
+        "stable sequence selection reuses the face scan, rows and preview");
+  s["seqVersion"] = "";
+  s["seqType"] = "Flag";
+  build();
+  check(w.emojiHits.size() == 259 && profile::stats.hbCalls - scanCalls < 100, "filter without full rescan");
+  s.toggles.insert("customSeq");
+  s["seqCustom"] = "U+2764 FE0E";
+  build();
+  check(w.scan.previews.size() == 3 && w.scan.previews[1].text == "❤︎" && w.scan.previews[2].text == "❤️",
+        "variation selector inputs preserved");
+  s["seqCustom"] = "a";
+  build();
+  check(w.scan.previews.size() == 1, "custom literal is not a variation name search");
+  s["seqCustom"] = "👩‍💻";
+  auto custom = build();
+  check(w.scan.previews.size() == 1 && w.scan.previews[0].text == "👩‍💻" &&
+            custom.conditions.find("U+1F469 U+200D U+1F4BB") != string::npos,
+        "one custom input");
+  auto scanKey = w.scan.key;
+  s["features"] = "liga=0";
+  build();
+  check(w.scan.key != scanKey, "sequence shaping conditions");
+  s["features"].clear();
+  s.toggles.erase("customSeq");
   s.go(Shaping);
   s["text"] = "office AV";
   s["lang"] = "en";

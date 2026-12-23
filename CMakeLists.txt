@@ -16,7 +16,7 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 list(PREPEND CMAKE_PREFIX_PATH "${CMAKE_INSTALL_PREFIX}")
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(ENGINE REQUIRED IMPORTED_TARGET fontconfig freetype2 harfbuzz icu-uc>=70)
-add_library(explorer src/font/catalog.cpp src/font/face.cpp src/font/raster.cpp src/unicode/unicode.cpp)
+add_library(explorer src/font/catalog.cpp src/font/face.cpp src/font/raster.cpp src/unicode/unicode.cpp src/unicode/emoji.cpp)
 target_include_directories(explorer PUBLIC src)
 target_link_libraries(explorer PUBLIC PkgConfig::ENGINE)
 # Distributions can backport the paint and clip APIs independently of the version.
@@ -50,7 +50,8 @@ if(HAVE_FT_COLRV1)
 endif()
 
 add_library(workspace src/ui/theme.cpp src/ui/workspace.cpp src/ui/fonts.cpp
-  src/ui/fallback.cpp src/ui/pipeline.cpp src/ui/comparison.cpp src/ui/characters.cpp src/ui/shaping.cpp)
+  src/ui/fallback.cpp src/ui/pipeline.cpp src/ui/comparison.cpp src/ui/characters.cpp src/ui/sequences.cpp
+  src/ui/shaping.cpp)
 target_link_libraries(workspace PUBLIC explorer)
 
 option(BUILD_DESKTOP "Build the DALi UI desktop application" ON)
@@ -68,6 +69,7 @@ if(BUILD_DESKTOP)
   set_target_properties(dali-font-explorer PROPERTIES BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH_USE_LINK_PATH TRUE)
 
   include(GNUInstallDirs)
+  install(FILES data/UNICODE-LICENSE.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/dali-font-explorer)
   install(TARGETS dali-font-explorer RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
   install(FILES data/dali-font-explorer.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
   install(FILES data/dali-font-explorer.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)

@@ -292,7 +292,7 @@ void Workspace::shaping(Frame& f, Rect r, const Font& font)
     f.conditions += "Axes B " + s["axesB"] + "\n";
   auto source = resolve(s, font, "");
   auto& fa = face(source, p.pixels, p.axes);
-  auto key = p.language + '\0' + p.script + '\0' + p.direction + '\0' + p.features + '\0' + to_string(p.level);
+  auto key = p.shapeKey();
   if (key != shaped.key || shaped.text != s["text"])
   {
     Shaped next;

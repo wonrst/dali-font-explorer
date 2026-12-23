@@ -20,6 +20,12 @@ for text, lang, script, direction, features in [
     ("骨直令", "zh-CN", "Hani", "ltr", "locl=0"),
     ("👩‍💻", "en", "Zyyy", "ltr", ""),
     ("❤️", "en", "Zyyy", "ltr", ""),
+    ("❤︎", "en", "Zyyy", "ltr", ""),
+    ("👍🏽", "en", "Zyyy", "ltr", ""),
+    ("🇰🇷", "en", "Zyyy", "ltr", ""),
+    ("1️⃣", "en", "Zyyy", "ltr", ""),
+    ("🧑‍🚒", "en", "Zyyy", "ltr", ""),
+    ("\U0001faeb", "en", "Zyyy", "ltr", ""),
     ("\U0010FFFF", "en", "Latn", "ltr", ""),
 ]:
     cp = "1f469" if script=="Zyyy" else f"{ord(text[0]):x}"

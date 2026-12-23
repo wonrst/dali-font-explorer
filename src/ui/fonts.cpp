@@ -152,7 +152,12 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
   Rect list{x, y + 43, left, r.h - 100};
   constexpr int rowHeight = 49;
   int n = list.h / rowHeight, start = f.scroll(list, "fonts", families.size(), n);
-  Image strip(54, n * rowHeight, panel);
+  auto stripId = std::make_tuple(filterKey, font.family, start, n);
+  auto previous = stripId == stripKey ? familyStrip.lock() : nullptr;
+  std::shared_ptr<Image> strip;
+  if (!previous)
+    strip = std::make_shared<Image>(54, n * rowHeight, panel);
+  bool retry = false;
   f.recycle(start, std::min(n, int(families.size()) - start), 2);
   for (int i = start; i < std::min(start + n, int(families.size())); ++i)
   {
@@ -202,7 +207,10 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
       f.window = {};
       f.text({x + 11, b.y, 54, b.h}, "!", 14, warning, true, true);
     }
-    std::copy(sample->data.begin(), sample->data.end(), strip.data.begin() + (i - start) * rowHeight * strip.w);
+    retry |= sample->retryable();
+    if (strip)
+      std::copy(sample->data.begin(), sample->data.end(),
+                strip->data.begin() + (i - start) * rowHeight * strip->w);
     f.hit(
         b,
         [id = a.id()](State& v)
@@ -219,7 +227,16 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
         },
         a.title());
   }
-  f.image({x + 11, list.y, strip.w, strip.h}, std::move(strip));
+  if (strip)
+  {
+    previous = strip;
+    stripKey = std::move(stripId);
+    if (!retry)
+      familyStrip = strip;
+    else
+      familyStrip.reset();
+  }
+  f.images.push_back({{x + 11, list.y, previous->w, previous->h}, previous});
   x += left + 20;
   w -= left + 20;
   const bool filteredList = matchCount != catalog.fonts.size();
@@ -263,7 +280,7 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
       f.box({styleRect.x + 10, y + 27, styleRect.w - 20, 2}, accent);
   }
   y += 36;
-  f.tabs({x, y, w, 40}, {"Preview", "Glyphs", "Details"});
+  f.tabs({x, y, w, 40}, {"Preview", "Glyphs", "Details", "Sequences"});
   if (s.tab[Fonts] == DetailsTab)
     f.toggle({x + w - 225, y, 225, 31}, "File faces & instances", "fileFaces");
   y += 53;
@@ -328,6 +345,11 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
       left += 111;
     }
     f.rows({x, y + 40, w, h - 40}, "info", info, 130);
+    return;
+  }
+  if (tab == SequencesTab)
+  {
+    sequences(f, {x, y, w, h}, font, face);
     return;
   }
   if (tab == GlyphsTab)

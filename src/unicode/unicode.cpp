@@ -18,7 +18,6 @@
 #include <unicode/uniset.h>
 #include <unicode/unistr.h>
 #include <unicode/uscript.h>
-#include <unicode/usetiter.h>
 #include <unicode/utf8.h>
 
 namespace explorer
@@ -39,9 +38,18 @@ std::string number(double v, int decimals)
 }
 std::string hex(int cp, int width)
 {
-  std::ostringstream s;
-  s << std::uppercase << std::setfill('0') << std::setw(width) << std::hex << cp;
-  return s.str();
+  // Visible grid tooltips format thousands of scalar values per scroll.
+  char digits[2 * sizeof(unsigned)];
+  auto end = digits + sizeof(digits), p = end;
+  unsigned value = cp;
+  do
+  {
+    *--p = "0123456789ABCDEF"[value & 15];
+    value >>= 4;
+  } while (value);
+  std::string out(std::max(0, width - int(end - p)), '0');
+  out.append(p, end);
+  return out;
 }
 std::string code(int cp)
 {
@@ -441,18 +449,6 @@ icu::UnicodeSet characters(const string& query, const string& blk, const string&
         hits.add(cp);
     }
   return hits;
-}
-std::vector<string> emojiSequences()
-{
-  UErrorCode e = U_ZERO_ERROR;
-  icu::UnicodeSet set;
-  set.applyIntPropertyValue(UCHAR_RGI_EMOJI, 1, e);
-  checked(e);
-  icu::UnicodeSetIterator it(set);
-  std::vector<string> out;
-  while (it.next())
-    out.push_back(asUtf8(it.getString()));
-  return out;
 }
 string fromCodes(const string& t)
 {
