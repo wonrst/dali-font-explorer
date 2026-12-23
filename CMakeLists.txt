@@ -19,6 +19,14 @@ pkg_check_modules(ENGINE REQUIRED IMPORTED_TARGET fontconfig freetype2 harfbuzz 
 add_library(explorer src/font/catalog.cpp src/font/face.cpp src/font/raster.cpp src/unicode/unicode.cpp)
 target_include_directories(explorer PUBLIC src)
 target_link_libraries(explorer PUBLIC PkgConfig::ENGINE)
+# Some distributions backport ClipBox to FreeType 2.11.
+include(CheckCXXSymbolExists)
+set(CMAKE_REQUIRED_LIBRARIES PkgConfig::ENGINE)
+check_cxx_symbol_exists(FT_Get_Color_Glyph_ClipBox "ft2build.h;freetype/freetype.h;freetype/ftcolor.h" HAVE_FT_CLIP_BOX)
+unset(CMAKE_REQUIRED_LIBRARIES)
+if(HAVE_FT_CLIP_BOX)
+  target_compile_definitions(explorer PRIVATE HAVE_FT_CLIP_BOX)
+endif()
 
 add_library(workspace src/ui/theme.cpp src/ui/workspace.cpp src/ui/fonts.cpp
   src/ui/fallback.cpp src/ui/characters.cpp src/ui/shaping.cpp)

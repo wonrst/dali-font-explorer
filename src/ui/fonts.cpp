@@ -4,7 +4,9 @@
 #include "workspace.h"
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 #include <unicode/uchar.h>
+#include <utility>
 namespace explorer
 {
 namespace
@@ -14,14 +16,59 @@ int device(int logical, int zoom)
   return std::max(1, int(std::lround(logical * (zoom / 100.f))));
 }
 } // namespace
+// Only an explicit character handoff changes the selected face. Verify Fontconfig hits
+// against the actual file before presenting one as a Unicode mapping.
+void Workspace::support(State& s, const Font& chosen)
+{
+  const int cp = std::exchange(s.supporting, -1);
+  s.supportError.clear();
+  bool advertised = false;
+  auto supports = [&](const Font& font)
+  {
+    if (!font.supports(cp))
+      return false;
+    advertised = true;
+    try
+    {
+      Face probe(font, 32);
+      return !FT_Select_Charmap(probe.get(), FT_ENCODING_UNICODE) && FT_Get_Char_Index(probe.get(), cp) != 0;
+    }
+    catch (const std::runtime_error&)
+    {
+      return false;
+    }
+  };
+  if (supports(chosen))
+    return;
+  for (const auto& font : catalog.fonts)
+  {
+    profile::checkpoint();
+    if (supports(font))
+    {
+      s.chooseFont(font.id());
+      return;
+    }
+  }
+  s.supportError = advertised ? "Fontconfig hits have no readable cmap entry for " + code(cp)
+                              : "No installed face supports " + code(cp);
+}
 void Workspace::fonts(Frame& f, Rect r, const Font& font)
 {
   auto& s = f.s;
   int x = r.x, y = r.y, w = r.w;
-  f.field({x, y, w - 714, 35}, "search", "Search family, style or file");
-  f.field({x + w - 706, y, 80, 35}, "weightFilter", "Weight");
-  f.field({x + w - 618, y, 108, 35}, "format", "Format");
-  f.field({x + w - 502, y, 81, 35}, "langFilter", "Lang");
+  string filters;
+  for (auto [key, title] : Rows{{"weightFilter", "FC "}, {"format", ""}, {"langFilter", "Lang "}})
+    if (!s[key].empty())
+      filters += (filters.empty() ? "" : " · ") + title + s[key];
+  f.field({x, y, w - 610, 35}, "search", "Search family, style or file");
+  f.btn(
+      {x + w - 602, y, 181, 35}, filters.empty() ? "Advanced filters" : filters,
+      [](State& v)
+      {
+        if (!v.toggles.erase("advancedFilters"))
+          v.toggles.insert("advancedFilters");
+      },
+      s.on("advancedFilters") || !filters.empty(), "Advanced filters  " + filters);
   f.field({x + w - 413, y, 108, 35}, "contains", "U+ or char");
   f.toggle({x + w - 298, y, 73, 35}, "Mono", "mono");
   f.toggle({x + w - 218, y, 73, 35}, "Color", "color");
@@ -38,6 +85,29 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
       },
       false, "Clear filters");
 
+  f.conditions += "Filters   " + filters + (s.on("mono") ? " Mono" : "") + (s.on("color") ? " Color" : "") +
+                  (s.on("variable") ? " Variable" : "") + "\n";
+  if (s.on("advancedFilters"))
+  {
+    y += 43;
+    r.h -= 43;
+    f.field({x, y, 143, 35}, "weightFilter", "FC weight");
+    f.btn({x + 150, y, 105, 35}, "Weight  ⌄",
+          [](State& v)
+          {
+            v.choice = "weightFilter";
+            v["choice"].clear();
+            v.first["choice"] = 0;
+          });
+    f.field({x + 263, y, 185, 35}, "format", "Format");
+    f.field({x + 456, y, 212, 35}, "langFilter", "Supported language");
+    f.btn({x + 676, y, 162, 35}, "Clear advanced",
+          [](State& v)
+          {
+            v["weightFilter"] = v["langFilter"] = v["format"] = "";
+            v.reset("search");
+          });
+  }
   string key = s["search"] + '\0' + s["format"] + '\0' + s["langFilter"] + '\0' + s["contains"] + '\0' +
                s["weightFilter"] + '\0' + to_string(s.on("mono")) + to_string(s.on("variable")) +
                to_string(s.on("color"));
@@ -59,7 +129,13 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
       }
       ++counts.back();
     }
+    matchingFaces = std::move(matches);
     filterKey = key;
+  }
+  if (!s.supportError.empty())
+  {
+    f.text({x, y + 60, w, 40}, s.supportError, 16, warning);
+    return;
   }
   auto firstStyle = std::lower_bound(catalog.fonts.begin(), catalog.fonts.end(), font.family,
                                      [](const Font& a, const string& b) { return a.family < b; });
@@ -70,7 +146,9 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
   y += 51;
   f.box({x, y, left, r.h - 51}, panel, 7);
   f.text({x + 13, y + 5, left - 24, 33},
-         to_string(families.size()) + " families   /   " + to_string(matchCount) + " faces", 13, dim, true);
+         to_string(families.size()) + (families.size() == 1 ? " family" : " families") + "   /   " +
+             to_string(matchCount) + (matchCount == 1 ? " face" : " faces"),
+         13, dim, true);
   Rect list{x, y + 43, left, r.h - 100};
   constexpr int rowHeight = 49;
   int n = list.h / rowHeight, start = f.scroll(list, "fonts", families.size(), n);
@@ -99,7 +177,9 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
                                 {
                                   Face example(a, 22);
                                   string sampleText = "Aa";
-                                  if (!a.supports('A') || !a.supports('a'))
+                                  if (a.color && FT_Get_Char_Index(example.get(), 0x1f44d))
+                                    sampleText = "👍";
+                                  else if (!a.supports('A') || !a.supports('a'))
                                   {
                                     auto ft = example.get();
                                     FT_UInt gid;
@@ -117,6 +197,11 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
                                   return Image(54, b.h, bg);
                                 }
                               });
+    if (sample->status != RasterStatus::Ready)
+    {
+      f.window = {};
+      f.text({x + 11, b.y, 54, b.h}, "!", 14, warning, true, true);
+    }
     std::copy(sample->data.begin(), sample->data.end(), strip.data.begin() + (i - start) * rowHeight * strip.w);
     f.hit(
         b,
@@ -127,7 +212,9 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
           {
             v.cp = parseCode(v["contains"]);
             v["glyph"] = v["contains"];
-            v.gid = -1;
+            v["glyphBlock"].clear();
+            v.toggles.erase("byId");
+            v.reset("glyph");
           }
         },
         a.title());
@@ -135,7 +222,16 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
   f.image({x + 11, list.y, strip.w, strip.h}, std::move(strip));
   x += left + 20;
   w -= left + 20;
-  f.text({x, y, w - 184, 36}, font.family, familyTitle, fg);
+  const bool filteredList = matchCount != catalog.fonts.size();
+  auto matchesStyle = [&](auto it)
+  { return std::binary_search(matchingFaces.begin(), matchingFaces.end(), int(it - catalog.fonts.begin())); };
+  auto currentStyle = std::find_if(firstStyle, lastStyle, [&](const Font& a) { return a.id() == font.id(); });
+  const bool outside = filteredList && (currentStyle == lastStyle || !matchesStyle(currentStyle));
+  int fixed = filteredList ? 350 : 184;
+  f.text({x, y, w - fixed, 36}, font.family, familyTitle, fg);
+  if (filteredList)
+    f.text({x + w - fixed, y, 180, 36}, outside ? "Selection outside filter" : "✓ Matching styles", 13,
+           outside ? warning : dim);
   f.text({x + w - 184, y, 184, 36}, font.format + "   /   #" + to_string(font.index), 13, dim, false, true);
   f.inspect({x, y, w - 184, 36}, "Font", font.id());
   y += 42;
@@ -152,8 +248,11 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
     int cw = (w - 78) / per;
     Rect styleRect{x + (styleCount > per ? 40 : 0) + (i - offset) * cw, y, cw - 5, 30};
 
+    string title = a.style.empty() ? (a.slant ? "Var. italic" : "Variable") : a.style;
+    if (filteredList && matchesStyle(firstStyle + i))
+      title = "✓ " + title;
     f.btn(
-        styleRect, a.style.empty() ? (a.slant ? "Var. italic" : "Variable") : a.style,
+        styleRect, title,
         [id = a.id(), offset](State& v)
         {
           v.chooseFont(id);
@@ -164,11 +263,13 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
       f.box({styleRect.x + 10, y + 27, styleRect.w - 20, 2}, accent);
   }
   y += 36;
-  f.tabs({x, y, w, 40}, {"Preview", "Details", "Glyphs", "Collection"});
+  f.tabs({x, y, w, 40}, {"Preview", "Glyphs", "Details"});
+  if (s.tab[Fonts] == DetailsTab)
+    f.toggle({x + w - 225, y, 225, 31}, "File faces & instances", "fileFaces");
   y += 53;
   int h = r.y + r.h - y;
   int tab = s.tab[Fonts];
-  if (tab == 3)
+  if (tab == DetailsTab && s.on("fileFaces"))
   {
     std::vector<const Font*> linked;
     for (auto& a : catalog.fonts)
@@ -186,7 +287,7 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
     }
     return;
   }
-  if (tab == 0)
+  if (tab == PreviewTab)
   {
     f.toggle({x, y, 94, 32}, "Baseline", "baseline");
     f.toggle({x + 101, y, 104, 32}, "Asc / desc", "metrics");
@@ -194,14 +295,21 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
     f.field({x + 244, y, 88, 32}, "fg", "RGB");
     f.text({x + 342, y, 29, 32}, "BG", 12, dim);
     f.field({x + 369, y, 88, 32}, "bg", "RGB");
-    f.btn({x + w - 112, y, 112, 32}, "Shape  →", [](State& v) { v.go(Shaping); });
+    f.btn({x + w - 112, y, 112, 32}, "Shape  →",
+          [](State& v)
+          {
+            v["path"] = v["index"] = v["pinAxes"] = "";
+            v.go(Shaping);
+          });
     y += 43;
     h -= 43;
   }
-  if (tab == 0 && !s["axes"].empty())
+  if (tab == PreviewTab && !s["axes"].empty())
     f.field({x, y, 175, 32}, "axes", "wght=500");
+  if (!s["axes"].empty())
+    f.conditions += "Axes   " + s["axes"] + "\n";
   auto& face = this->face(font, f.size(), s["axes"]);
-  if (tab == 1)
+  if (tab == DetailsTab)
   {
     if (info.empty())
       info = face.details(font);
@@ -209,7 +317,7 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
     int left = x;
     for (auto [label, key] : Rows{{"Overview", "Family"},
                                   {"Metrics", "Units per em"},
-                                  {"OpenType", "FC languages"},
+                                  {"Table list", "FC languages"},
                                   {"Axes", "Axes"}})
     {
       auto it = std::find_if(info.begin(), info.end(), [&](auto& row) { return row.first == key; });
@@ -222,7 +330,7 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
     f.rows({x, y + 40, w, h - 40}, "info", info, 130);
     return;
   }
-  if (tab == 2)
+  if (tab == GlyphsTab)
   {
     if (cells.empty())
       cells = face.cmap();
@@ -275,6 +383,8 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
              to_string(preview.glyphs) + " glyphs    " + to_string(preview.missing) + " missing",
          13, preview.missing ? warning : dim);
   y += 33;
+  if (raw->status != RasterStatus::Ready)
+    f.text({x + 5, y, w - 10, 21}, raw->issue(), 13, warning, true);
   f.images.emplace_back(Rect{x, y, w, ph}, std::move(raw));
   y += ph + 12;
   f.text({x, y, w, 31}, "DALi   /   Label     •     System fallback, resolved face unavailable", 13, blue,
@@ -284,7 +394,7 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
   y += ph + 11;
   f.text({x, y, w, 25},
          font.style + "    /    " + to_string(face.get()->num_glyphs) + " glyphs    /    " +
-             (FT_IS_SCALABLE(face.get()) ? "Scalable" : "Bitmap") + "    /    " + font.format,
+             (FT_IS_SCALABLE(face.get()) ? "Scalable" : "Bitmap"),
          13, dim);
   y += 27;
   if (y + 24 <= r.y + r.h)
@@ -303,6 +413,7 @@ void Workspace::glyphs(Frame& f, Rect r, const Font&, Face& face)
   f.toggle({x + w - 175, y, 78, 32}, "Grid", "grid");
   f.toggle({x + w - 90, y, 90, 32}, "Outline", "outline");
   bool byId = s.on("byId");
+  f.conditions += byId ? "Glyph ID mode\n" : "Character mode\n";
   auto q = fold(s["glyph"]), b = fold(s["glyphBlock"]);
   int cp = parseCode(s["glyph"]);
   auto key = (byId ? "id" : "cp") + s["glyph"] + '\0' + b;
@@ -333,8 +444,10 @@ void Workspace::glyphs(Frame& f, Rect r, const Font&, Face& face)
   y += 42;
   int grid = w * 55 / 100;
   f.text({x, y, grid, 25},
-         to_string(filtered.size()) + (byId ? " glyphs" : " characters") + "   /   " + to_string(cells.size()) +
-             " mapped",
+         to_string(filtered.size()) +
+             (byId ? (filtered.size() == 1 ? " glyph" : " glyphs")
+                   : (filtered.size() == 1 ? " character" : " characters")) +
+             "   /   " + to_string(cells.size()) + " mapped",
          13, dim);
   if (s.gid < 0 && !filtered.empty())
   {
@@ -354,6 +467,17 @@ void Workspace::glyphs(Frame& f, Rect r, const Font&, Face& face)
       inspectionKey = key;
     }
     f.images.emplace_back(area, inspection);
+    string issue = inspection->issue();
+    if (!s.gid)
+      issue = "Missing glyph (.notdef)";
+    else if (inspection->status == RasterStatus::Empty && byId &&
+             std::any_of(cells.begin(), cells.end(),
+                         [&](auto& c) { return c.gid == unsigned(s.gid) && u_isUWhiteSpace(c.cp); }))
+      issue = "Whitespace glyph";
+    else if (inspection->status == RasterStatus::Empty && s.glyphCp >= 0 && u_isUWhiteSpace(s.glyphCp))
+      issue = "Whitespace glyph";
+    if (!issue.empty())
+      f.text({area.x, area.y, area.w, 23}, issue, 13, warning, true, true);
   };
   if (s.on("enlarge") && !filtered.empty() && s.gid >= 0)
   {
@@ -361,9 +485,10 @@ void Workspace::glyphs(Frame& f, Rect r, const Font&, Face& face)
     Rect image{x, y + 39, w, h - 72};
     inspectBitmap(image);
     f.hit(image, [](State& v) { v.toggles.erase("enlarge"); }, "Back to grid");
+    const auto& g = *inspection->inspection;
     f.text({x, y + h - 26, w, 24},
-           "Glyph #" + to_string(s.gid) +
-               "    /    Origin & baseline    •    advance    •    box    •    outline when available",
+           "GID " + to_string(s.gid) + "    Advance " + number(g.advance, 4) + " px    Bearing (" +
+               number(g.bearingX, 4) + ", " + number(g.bearingY, 4) + ") px    •    Origin / baseline / box",
            13, dim);
     return;
   }
@@ -389,6 +514,16 @@ void Workspace::glyphs(Frame& f, Rect r, const Font&, Face& face)
           std::copy_n(tile->data.begin() + row * tile->w, tile->w, dest);
         else
           std::fill_n(dest, a.w, opaque(bg));
+      }
+      if (tile->status != RasterStatus::Ready)
+      {
+        f.window = {};
+        string label = tile->status == RasterStatus::UnsupportedPaint ? "COLRv1!"
+                       : tile->status == RasterStatus::Unsupported    ? "Format!"
+                       : tile->status == RasterStatus::Failed         ? "Error"
+                       : c.cp >= 0 && u_isUWhiteSpace(c.cp)           ? "Space"
+                                                                      : "Empty";
+        f.text({a.x, a.y, a.w, 46}, label, 11, dim, false, true);
       }
       if (current)
         pixels.bands.push_back({float(left), float(top + 69), float(a.w), 2, accent});
@@ -417,12 +552,16 @@ void Workspace::glyphs(Frame& f, Rect r, const Font&, Face& face)
   w -= grid + 12;
   int ph = std::clamp(h / 3, 70, 215);
   inspectBitmap({x, y, w, ph});
-  f.text({x, y + ph, w, 24}, "Origin  •  advance  •  box  •  outline", 12, dim, false, true);
+  f.text({x, y + ph, w, 24},
+         inspection->inspection->path.empty() ? "Origin  •  advance  •  base box"
+                                              : "Origin  •  advance  •  base box  •  outline",
+         12, dim, false, true);
   f.hit(
       {x, y, w, ph + 24}, [](State& v) { v.toggles.insert("enlarge"); },
       "Click to enlarge the glyph and its metric guides");
   if (s.gid != selectedGid)
   {
+    s.first["glyphInfo"] = 0;
     string mapping;
     int first = -1;
     for (auto c : cells)
@@ -432,7 +571,7 @@ void Workspace::glyphs(Frame& f, Rect r, const Font&, Face& face)
           first = c.cp;
         mapping += code(c.cp) + " ";
       }
-    auto rows = face.glyphDetails(s.gid);
+    auto rows = face.glyphDetails(s.gid, inspection.get());
     rows.emplace_back("Mappings", mapping.empty() ? "Unmapped" : mapping);
     mappedPoint = first;
     selectedGid = s.gid;

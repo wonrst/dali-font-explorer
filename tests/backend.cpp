@@ -71,6 +71,9 @@ void bitmaps()
   require(four[0].a == 170 && four[1].a == 0 && four[2].a == 17 && four[3].a == 187, "gray4 negative pitch");
   auto gray = mask(FT_PIXEL_MODE_GRAY);
   require(gray[0] == Rgba{160, 160, 160, 160} && gray[2].a == 27, "gray coverage");
+  Image alpha(2, 2, 0, true);
+  alpha.blit(b, 0, 0, 1, 0xff0000, 128);
+  require(alpha.data[0] == Rgba{80, 0, 0, 80}, "layer alpha times coverage");
   rejects([&] { mask(FT_PIXEL_MODE_LCD); }, "LCD bitmap");
 
   uint8_t colors[]{4, 16, 64, 128, 0, 0, 0, 0, 255, 0, 0, 255, 0, 0, 0, 0};

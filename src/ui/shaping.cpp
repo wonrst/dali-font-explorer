@@ -12,23 +12,43 @@ void faceInput(Frame& f, Rect r, const Font& selected, const string& suffix)
 {
   int x = r.x, y = r.y, w = r.w;
   auto path = "path" + suffix, idx = "index" + suffix;
-  f.field({x, y, w - 226, 34}, path, "Selected: " + selected.file);
-  f.field({x + w - 219, y, 74, 34}, idx, "#" + to_string(selected.index));
+  bool pinned = f.s.pinned(suffix);
+  f.text({x, y, 86, 34}, (suffix.empty() ? string("A") : string("B")) + (pinned ? " · Pinned" : " · Auto"), 14,
+         accent, true)
+      .action = true;
+  int fields = x + 90;
+  if (!suffix.empty())
+  {
+    f.field({fields, y, 137, 34}, "langB", "Language B");
+    fields += 145;
+  }
+  f.field({fields, y, x + w - 145 - fields, 34}, "features" + suffix, "Features   liga=1,kern=0");
+  if (f.s.on("shapeOptions"))
+  {
+    f.field({x, y + 42, w - 375, 34}, path, "Selected: " + selected.file);
+    f.field({x + w - 368, y + 42, 81, 34}, idx, "#" + to_string(selected.index));
+    f.field({x + w - 280, y + 42, 280, 34}, suffix.empty() ? (pinned ? "pinAxes" : "axes") : "axesB",
+            "Axes   wght=500");
+  }
   f.btn(
       {x + w - 137, y, 76, 34}, "Pin",
-      [file = selected.file, id = selected.index, path, idx](State& v)
+      [file = selected.file, id = selected.index, path, idx, suffix, axes = selected.variations](State& v)
       {
         v[path] = file;
         v[idx] = to_string(id);
+        v[suffix.empty() ? "pinAxes" : "axesB"] = v["axes"].empty() ? axes : v["axes"];
       },
-      false, "Use the currently selected face even after changing fonts");
+      pinned, "Use the currently selected face even after changing fonts");
   f.btn(
-      {x + w - 54, y, 54, 34}, "Auto", [path, idx](State& v) { v[path] = v[idx] = ""; }, false,
-      "Follow the selected font");
+      {x + w - 54, y, 54, 34}, "Auto",
+      [path, idx, suffix](State& v) { v[path] = v[idx] = v[suffix.empty() ? "pinAxes" : "axesB"] = ""; },
+      !pinned, "Follow the selected font");
 }
 Font resolve(State& s, const Font& font, const string& suffix)
 {
   auto f = font;
+  if (s["path" + suffix].empty() && !s["index" + suffix].empty())
+    s["path" + suffix] = font.file;
   if (!s["path" + suffix].empty())
   {
     f.file = s["path" + suffix];
@@ -37,7 +57,19 @@ Font resolve(State& s, const Font& font, const string& suffix)
   }
   if (!s["index" + suffix].empty())
     f.index = integer(s["index" + suffix], 0, INT32_MAX, "Face index");
+  if (f.index != font.index)
+    f.variations.clear();
   return f;
+}
+void target(Frame& f, Rect r, const Font& resolved, const Face& face, const string& side, const string& suffix)
+{
+  auto ft = face.get();
+  auto mode = f.s.pinned(suffix) ? "Pinned" : "Auto";
+  string detail = side + " · " + mode + "   " + (ft->family_name ? ft->family_name : "Unknown") + " " +
+                  (ft->style_name ? ft->style_name : "") + "   #" + to_string(resolved.index);
+  f.text(r, detail, 13, accent, true);
+  f.text({r.x, r.y + 25, r.w, 22}, resolved.file, 12, dim);
+  f.inspect({r.x, r.y, r.w, 47}, "Analysis face", detail + "\n" + resolved.file + "\n" + face.axisInfo);
 }
 void changeFeature(State& s, const string& feature)
 {
@@ -128,6 +160,8 @@ void output(Frame& f, Rect r, const Face& face, const Workspace::Shaped& cached,
                        "0x" + hex(g.flags, 2)};
     auto tile =
         tiles.get({"", g.id, 45, 40, panel}, [&] { return glyphImage(face, g.id, 45, 40, {panel, fg}); });
+    if (tile->status != RasterStatus::Ready && tile->status != RasterStatus::Empty)
+      f.text({x, pos, 45, 42}, "!", 13, warning, true, true);
     std::copy(tile->data.begin(), tile->data.end(), strip->data.begin() + (48 * i + 3) * strip->w);
     strip->bands.push_back({0, float(48 * i + 47), 45, 1, line});
     f.box({x, pos + 47, w - 13, 1}, line);
@@ -196,41 +230,45 @@ void Workspace::shaping(Frame& f, Rect r, const Font& font)
   int x = r.x, y = r.y, w = r.w;
   auto& s = f.s;
   f.tabs({x, y, 290, 38}, {"Shape", "Compare A / B"});
-  f.btn({x + w - 258, y, 125, 33}, "Ligature test",
-        [](State& v)
-        {
-          v["text"] = "office AV";
-          v.reset("text");
-        });
+  bool advanced = s.on("shapeOptions"), compare = s.tab[Shaping] == 1;
+  f.toggle({x + w - 391, y, 125, 33}, "Advanced", "shapeOptions");
+  if (compare)
+    f.btn({x + w - 525, y, 126, 33}, "Copy A to B",
+          [](State& v)
+          {
+            v["axesB"] = v[v.pinned() ? "pinAxes" : "axes"];
+            for (string key : {"path", "index", "lang", "direction", "features"})
+              v[key + "B"] = v[key];
+            v.first["diff"] = 0;
+          });
+  f.btn({x + w - 258, y, 125, 33}, "Ligature test", [](State& v) { v.replaceText("office AV"); });
   f.btn({x + w - 123, y, 123, 33}, "Reset options",
         [](State& v)
         {
-          for (auto k : {"direction", "script", "level", "axes", "features", "path", "index", "pathB", "indexB",
-                         "langB", "directionB", "axesB"})
+          for (auto k : {"direction", "script", "level", "pinAxes", "features", "path", "index", "pathB",
+                         "indexB", "langB", "directionB", "axesB"})
             v[k] = "";
           v["featuresB"] = "liga=0,kern=0";
         });
-  bool compare = s.tab[Shaping] == 1;
   y += 51;
-  f.text({x, y, 30, 34}, "A", 16, accent, true);
-  faceInput(f, {x + 29, y, w - 29, 34}, font, "");
-  y += 43;
-  f.field({x, y, 120, 34}, "script", "Script: Latn");
-  f.field({x + 128, y, 124, 34}, "direction", "ltr / rtl / ttb");
-  f.field({x + 260, y, 111, 34}, "level", "Level 0–2");
-  f.field({x + 379, y, 195, 34}, "axes", "Axes: wght=500");
-  f.field({x + 582, y, w - 582, 34}, "features", "Features: liga=1,kern=0");
-  y += 44;
+  faceInput(f, {x, y, w, 34}, font, "");
+  y += advanced ? 84 : 42;
+  if (advanced)
+  {
+    f.field({x, y, 130, 34}, "script", "Script   Latn");
+    f.field({x + 138, y, 155, 34}, "direction", "ltr / rtl / ttb");
+    f.field({x + 301, y, 117, 34}, "level", "Level 0–2");
+    if (compare)
+    {
+      f.field({x + 426, y, 155, 34}, "directionB", "Direction B");
+      f.text({x + 592, y, w - 592, 34}, "Shared script, cluster level and size", 13, dim);
+    }
+    y += 42;
+  }
   if (compare)
   {
-    f.text({x, y, 30, 34}, "B", 16, blue, true);
-    faceInput(f, {x + 29, y, w - 29, 34}, font, "B");
-    y += 43;
-    f.field({x, y, 162, 34}, "langB", "Language B");
-    f.field({x + 170, y, 137, 34}, "directionB", "Direction B");
-    f.field({x + 315, y, 217, 34}, "axesB", "Axes B");
-    f.field({x + 540, y, w - 540, 34}, "featuresB", "Features B");
-    y += 44;
+    faceInput(f, {x, y, w, 34}, font, "B");
+    y += advanced ? 84 : 42;
   }
   else
   {
@@ -249,7 +287,11 @@ void Workspace::shaping(Frame& f, Rect r, const Font& font)
     y += 38;
   }
   auto p = f.params();
-  auto& fa = face(resolve(s, font, ""), p.pixels, p.axes);
+  f.conditions += "Script " + p.script + "   Level " + to_string(p.level) + "   Axes A " + p.axes + "\n";
+  if (compare)
+    f.conditions += "Axes B " + s["axesB"] + "\n";
+  auto source = resolve(s, font, "");
+  auto& fa = face(source, p.pixels, p.axes);
   auto key = p.language + '\0' + p.script + '\0' + p.direction + '\0' + p.features + '\0' + to_string(p.level);
   if (key != shaped.key || shaped.text != s["text"])
   {
@@ -265,7 +307,7 @@ void Workspace::shaping(Frame& f, Rect r, const Font& font)
     shaped = std::move(next);
   }
   auto& a = shaped.result;
-  if (!fa.axisInfo.empty())
+  if (!fa.axisInfo.empty() && !compare)
   {
     f.text({x, y, w, 27}, fa.axisInfo, 13, blue);
     y += 29;
@@ -277,10 +319,19 @@ void Workspace::shaping(Frame& f, Rect r, const Font& font)
     b.axes = s["axesB"];
     b.language = s["langB"];
     b.direction = s["directionB"];
-    Face fb(resolve(s, font, "B"), b.pixels, b.axes);
+    auto other = resolve(s, font, "B");
+    Face fb(other, b.pixels, b.axes);
+    int col = (w - 16) / 2;
+    target(f, {x, y, col, 26}, source, fa, "A", "");
+    target(f, {x + col + 16, y, col, 26}, other, fb, "B", "B");
+    y += 50;
     compareShapes(f, {x, y, w, r.y + r.h - y}, fa, a, fb, fb.shape(s["text"], b));
   }
   else
+  {
+    target(f, {x, y, w, 26}, source, fa, "A", "");
+    y += 50;
     output(f, {x, y, w, r.y + r.h - y}, fa, shaped, gridTiles);
+  }
 }
 } // namespace explorer

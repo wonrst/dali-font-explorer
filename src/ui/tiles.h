@@ -17,7 +17,10 @@ public:
   explicit Tiles(size_t limit) : budget(limit) {}
   template <typename Raster> std::shared_ptr<const Image> get(Key key, Raster raster)
   {
+    auto start = profile::enabled ? profile::Clock::now() : profile::Clock::time_point{};
     auto it = entries.find(key);
+    if (profile::enabled)
+      profile::stats.tileLookup += profile::ms(start);
     if (it != entries.end())
     {
       order.splice(order.begin(), order, it->second.position);

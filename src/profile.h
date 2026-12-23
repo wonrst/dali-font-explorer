@@ -19,6 +19,8 @@ struct Stats
 {
   double queue = 0, catalog = 0, search = 0, unicode = 0, matching = 0, fallback = 0, face = 0, mapping = 0,
          shaping = 0, raster = 0, bitmap = 0, hbFont = 0, hbBuffer = 0;
+  double compose = 0, emojiSearch = 0, tileLookup = 0;
+  size_t hbCalls = 0, loads = 0, scales = 0, rowReuse = 0, fallbackLabels = 0, colorTiles = 0;
   size_t entries = 0, bytes = 0, hits = 0, misses = 0, evictions = 0, matchHits = 0;
 };
 inline thread_local Stats stats;

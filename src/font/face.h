@@ -63,6 +63,14 @@ struct Inspection
   };
   std::vector<Segment> path;
 };
+enum class RasterStatus
+{
+  Ready,
+  Empty,
+  Unsupported,
+  Failed,
+  UnsupportedPaint
+};
 struct Image
 {
   int w, h;
@@ -70,8 +78,11 @@ struct Image
   std::vector<Rgba> data;
   std::vector<Band> bands;
   std::shared_ptr<Inspection> inspection;
+  RasterStatus status = RasterStatus::Ready;
+  const char* issue() const;
   Image(int w, int h, unsigned color, bool clear = false);
-  void blit(const FT_Bitmap& bitmap, double x, double y, double scale, unsigned foreground);
+  void blit(const FT_Bitmap& bitmap, double x, double y, double scale, unsigned foreground,
+            uint8_t opacity = 255);
 };
 struct Cell
 {
@@ -90,7 +101,7 @@ public:
   int pixels() const { return get()->size->metrics.y_ppem; }
   std::vector<Cell> cmap() const;
   Rows details(const Font&) const;
-  Rows glyphDetails(unsigned gid) const;
+  Rows glyphDetails(unsigned gid, const Image* strike = nullptr) const;
   Shape preview(const std::string&, const Params&) const;
   Shape shape(const std::string&, const Params&) const;
   std::string axisInfo;
@@ -107,5 +118,6 @@ struct Paint
 double previewScale(const Face& face, int height, int targetPixels = 0);
 Image render(const Face&, const Shape&, int width, int height, const Paint&, int targetPixels = 0,
              double positionScale = 1, int inset = 12);
-Image glyphImage(const Face&, unsigned gid, int width, int height, const Paint&, bool inspect = false);
+Image glyphImage(const Face&, unsigned gid, int width, int height, const Paint&, bool inspect = false,
+                 int padding = 6);
 } // namespace explorer

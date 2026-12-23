@@ -38,7 +38,7 @@ inline void seed(Workspace& w, State& state, const string& dataset, int count)
   }
   else if (dataset == "glyphs")
   {
-    state.go(Fonts, 2);
+    state.go(Fonts, GlyphsTab);
     auto& face = w.face(font, 32, "");
     w.cells = face.cmap();
     if (count > 0)
@@ -54,7 +54,7 @@ inline void seed(Workspace& w, State& state, const string& dataset, int count)
   }
   else if (dataset == "emoji")
   {
-    state.go(Unicode, 3);
+    state.go(Unicode, EmojiTab);
     state.toggles.insert("emojiTiles");
   }
 }

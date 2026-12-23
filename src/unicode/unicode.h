@@ -39,7 +39,7 @@ std::string category(int cp);
 std::string bidi(int cp);
 std::string unicodeVersion();
 std::string sequence(const std::string& text);
-Analysis analyze(const std::string& text);
+Analysis analyze(const std::string& text, bool runs = true);
 Rows properties(int cp);
 Rows normalization(const std::string& text);
 Rows encodings(const std::string& text);

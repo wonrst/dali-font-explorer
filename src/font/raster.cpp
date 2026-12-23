@@ -4,6 +4,8 @@
 #include "face.h"
 #include "profile.h"
 #include FT_OUTLINE_H
+#include FT_BBOX_H
+#include FT_COLOR_H
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -16,11 +18,31 @@ Image::Image(int width, int height, unsigned bg, bool clear) : w(width), h(heigh
   data.resize(size_t(width) * height, clear ? Rgba{} : opaque(bg));
 }
 
+const char* Image::issue() const
+{
+  switch (status)
+  {
+  case RasterStatus::Failed:
+    return "Raster failed";
+  case RasterStatus::UnsupportedPaint:
+    return "Unsupported COLRv1 paint";
+  case RasterStatus::Unsupported:
+    return "Unsupported format";
+  case RasterStatus::Empty:
+    return "Empty glyph";
+  default:
+    return "";
+  }
+}
 namespace
 {
 uint8_t mul(unsigned v, unsigned alpha)
 {
   return (v * alpha + 127) / 255;
+}
+Rgba bgra(const uint8_t* p)
+{
+  return {p[2], p[1], p[0], p[3]};
 }
 Rgba sample(const FT_Bitmap& b, int x, int y, Rgba color)
 {
@@ -30,8 +52,7 @@ Rgba sample(const FT_Bitmap& b, int x, int y, Rgba color)
   {
   case FT_PIXEL_MODE_BGRA:
     // FreeType already premultiplied the color channels.
-    row += 4 * x;
-    return {row[2], row[1], row[0], row[3]};
+    return bgra(row + 4 * x);
   case FT_PIXEL_MODE_MONO:
     a = row[x / 8] & (128 >> (x % 8)) ? 255 : 0;
     break;
@@ -49,6 +70,7 @@ Rgba sample(const FT_Bitmap& b, int x, int y, Rgba color)
   default:
     throw std::runtime_error("Unsupported FreeType bitmap format");
   }
+  a = mul(a, color.a);
   return {uint8_t(color.r * a / 255), uint8_t(color.g * a / 255), uint8_t(color.b * a / 255), uint8_t(a)};
 }
 Rgba over(Rgba s, Rgba d)
@@ -67,12 +89,13 @@ Rgba mix(Rgba a, Rgba b, int t)
 }
 } // namespace
 
-void Image::blit(const FT_Bitmap& b, double x, double y, double scale, unsigned foreground)
+void Image::blit(const FT_Bitmap& b, double x, double y, double scale, unsigned foreground, uint8_t opacity)
 {
   if (!b.width || !b.rows || scale <= 0)
     return;
   profile::Scope timer(profile::stats.bitmap);
-  const auto color = opaque(foreground);
+  auto color = opaque(foreground);
+  color.a = opacity;
   const int left = std::max(0, int(std::floor(x))), top = std::max(0, int(std::floor(y)));
   const int right = std::min(w, int(std::ceil(x + b.width * scale)));
   const int bottom = std::min(h, int(std::ceil(y + b.rows * scale)));
@@ -86,6 +109,7 @@ void Image::blit(const FT_Bitmap& b, double x, double y, double scale, unsigned 
       }
     return;
   }
+  ++profile::stats.scales;
   // Read the slot directly. Only reduced strikes and thumbnails need four taps.
   const double step = 1. / scale;
   auto tap = [&](int i, int j)
@@ -109,6 +133,17 @@ void Image::blit(const FT_Bitmap& b, double x, double y, double scale, unsigned 
         double sx = (i - x + .5) * step - .5;
         int ix = std::floor(sx);
         int fx = int((sx - ix) * 256 + .5);
+        // Inside a color strike the four taps have the same format.
+        if (b.pixel_mode == FT_PIXEL_MODE_BGRA && unsigned(ix) < b.width - 1 && unsigned(iy) < b.rows - 1)
+        {
+          const auto* a = b.buffer + iy * std::ptrdiff_t(b.pitch) + ix * 4;
+          auto tl = bgra(a), tr = bgra(a + 4), bl = bgra(a + b.pitch), br = bgra(a + b.pitch + 4);
+          // Flat colors and transparent runs need no interpolation.
+          auto src = tl == tr && tl == bl && tl == br ? tl : mix(mix(tl, tr, fx), mix(bl, br, fx), fy);
+          if (src.a)
+            dst = over(src, dst);
+          continue;
+        }
         auto row = [&](int k) { return mix(tap(ix, k), tap(ix + 1, k), fx); };
         dst = over(mix(row(iy), row(iy + 1), fy), dst);
       }
@@ -147,12 +182,151 @@ void decompose(FT_Outline& outline, Inspection& target)
     throw std::runtime_error("Cannot decompose glyph outline");
 }
 constexpr unsigned aqua = 0x57d9cf, pink = 0xff879c;
-void load(FT_Face f, unsigned gid)
+// The bitmap normally borrows the FreeType slot until the next load. Only
+// flat COLRv1 layers need storage. Keep the base glyph's metrics in both cases.
+struct Raster
 {
+  FT_Glyph_Metrics metrics{};
+  FT_Bitmap bitmap{};
+  int left = 0, top = 0;
+  RasterStatus status = RasterStatus::Failed;
+  std::vector<Rgba> storage;
+};
+#ifdef HAVE_FT_CLIP_BOX
+RasterStatus solidLayers(FT_Face f, unsigned gid, FT_OpaquePaint root, FT_Color foreground, Raster& out)
+{
+  FT_COLR_Paint paint{};
+  FT_Palette_Data data{};
+  FT_Color* palette = nullptr;
+  if (!FT_Get_Paint(f, root, &paint) || paint.format != FT_COLR_PAINTFORMAT_COLR_LAYERS ||
+      FT_HAS_MULTIPLE_MASTERS(f))
+    return RasterStatus::UnsupportedPaint;
+  if (FT_Palette_Data_Get(f, &data) || FT_Palette_Select(f, 0, &palette) || !palette)
+    return RasterStatus::Failed;
+  auto it = paint.u.colr_layers.layer_iterator;
+  if (it.num_layers > 256)
+    return RasterStatus::UnsupportedPaint;
+  struct Layer
+  {
+    unsigned id;
+    FT_Color color;
+  };
+  std::vector<Layer> layers;
+  FT_BBox bounds{};
+  constexpr auto flags = FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP;
+  // Accept only PaintColrLayers -> PaintGlyph -> PaintSolid. Reject the
+  // whole glyph before drawing if even one layer needs a paint renderer.
+  for (unsigned i = 0; i < it.num_layers; ++i)
+  {
+    FT_OpaquePaint op{};
+    FT_COLR_Paint layer{}, fill{};
+    if (!FT_Get_Paint_Layers(f, &it, &op) || !FT_Get_Paint(f, op, &layer) ||
+        layer.format != FT_COLR_PAINTFORMAT_GLYPH || !FT_Get_Paint(f, layer.u.glyph.paint, &fill) ||
+        fill.format != FT_COLR_PAINTFORMAT_SOLID)
+      return RasterStatus::UnsupportedPaint;
+    auto c = fill.u.solid.color;
+    if ((c.palette_index != 0xffff && c.palette_index >= data.num_palette_entries) || c.alpha < 0 ||
+        c.alpha > 16384)
+      return RasterStatus::Failed;
+    auto color = c.palette_index == 0xffff ? foreground : palette[c.palette_index];
+    color.alpha = (color.alpha * c.alpha + 8192) / 16384;
+    auto id = layer.u.glyph.glyphID;
+    FT_BBox box;
+    if (FT_Load_Glyph(f, id, flags) || f->glyph->format != FT_GLYPH_FORMAT_OUTLINE ||
+        FT_Outline_Get_BBox(&f->glyph->outline, &box))
+      return RasterStatus::Failed;
+    if (!color.alpha || !f->glyph->outline.n_points)
+      continue;
+    if (layers.empty())
+      bounds = box;
+    else
+    {
+      bounds.xMin = std::min(bounds.xMin, box.xMin);
+      bounds.yMin = std::min(bounds.yMin, box.yMin);
+      bounds.xMax = std::max(bounds.xMax, box.xMax);
+      bounds.yMax = std::max(bounds.yMax, box.yMax);
+    }
+    layers.push_back({id, color});
+  }
+  if (layers.empty())
+    return RasterStatus::Empty;
+  FT_ClipBox clip{};
+  if (FT_Get_Color_Glyph_ClipBox(f, gid, &clip) &&
+      (bounds.xMin < clip.bottom_left.x || bounds.yMin < clip.bottom_left.y || bounds.xMax > clip.top_right.x ||
+       bounds.yMax > clip.top_right.y))
+    return RasterStatus::UnsupportedPaint;
+  out.left = std::floor(bounds.xMin / 64.);
+  out.top = std::ceil(bounds.yMax / 64.);
+  int w = int(std::ceil(bounds.xMax / 64.)) - out.left, h = out.top - int(std::floor(bounds.yMin / 64.));
+  if (w <= 0 || h <= 0)
+    return RasterStatus::Empty;
+  if (w > 2048 || h > 2048)
+    return RasterStatus::UnsupportedPaint;
+  Image image(w, h, 0, true);
+  for (auto [id, c] : layers)
+  {
+    if (FT_Load_Glyph(f, id, flags | FT_LOAD_RENDER) || f->glyph->bitmap.pixel_mode != FT_PIXEL_MODE_GRAY)
+      return RasterStatus::Failed;
+    // Write premultiplied BGRA directly for the common FreeType sampler.
+    image.blit(f->glyph->bitmap, f->glyph->bitmap_left - out.left, out.top - f->glyph->bitmap_top, 1.,
+               (c.blue << 16) | (c.green << 8) | c.red, c.alpha);
+  }
+  out.storage = std::move(image.data);
+  out.bitmap.width = w;
+  out.bitmap.rows = h;
+  out.bitmap.pitch = 4 * w;
+  out.bitmap.pixel_mode = FT_PIXEL_MODE_BGRA;
+  out.bitmap.buffer = reinterpret_cast<unsigned char*>(out.storage.data());
+  return RasterStatus::Ready;
+}
+#endif
+Raster load(FT_Face f, unsigned gid, unsigned fg)
+{
+  ++profile::stats.loads;
   profile::Scope timer(profile::stats.raster);
-  if (FT_Load_Glyph(f, gid, FT_LOAD_COLOR | FT_LOAD_NO_HINTING) ||
-      FT_Render_Glyph(f->glyph, FT_RENDER_MODE_NORMAL))
-    throw std::runtime_error("Cannot rasterize glyph " + std::to_string(gid));
+  Raster out;
+  if (FT_Load_Glyph(f, gid, FT_LOAD_COLOR | FT_LOAD_NO_HINTING))
+    return out;
+  auto slot = f->glyph;
+  out.metrics = slot->metrics;
+  if (FT_HAS_COLOR(f) && slot->format == FT_GLYPH_FORMAT_OUTLINE)
+  {
+    FT_Color color{uint8_t(fg), uint8_t(fg >> 8), uint8_t(fg >> 16), 255};
+    FT_Palette_Set_Foreground_Color(f, color);
+#if FREETYPE_MAJOR > 2 || FREETYPE_MINOR >= 11
+    FT_OpaquePaint root{};
+    if (FT_Get_Color_Glyph_Paint(f, gid, FT_COLOR_NO_ROOT_TRANSFORM, &root))
+    {
+#ifdef HAVE_FT_CLIP_BOX
+      out.status = solidLayers(f, gid, root, color, out);
+#else
+      out.status = RasterStatus::UnsupportedPaint;
+#endif
+      return out;
+    }
+#endif
+  }
+  if (FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL))
+  {
+    if (slot->format != FT_GLYPH_FORMAT_OUTLINE)
+      out.status = RasterStatus::Unsupported;
+    return out;
+  }
+  auto& b = slot->bitmap;
+  out.bitmap = b;
+  out.left = slot->bitmap_left;
+  out.top = slot->bitmap_top;
+  if (!b.width || !b.rows)
+    out.status = RasterStatus::Empty;
+  else if (b.pixel_mode == FT_PIXEL_MODE_BGRA ||
+           (b.pixel_mode >= FT_PIXEL_MODE_MONO && b.pixel_mode <= FT_PIXEL_MODE_GRAY4))
+    out.status = RasterStatus::Ready;
+  else
+  {
+    out.bitmap = {};
+    out.status = RasterStatus::Unsupported;
+  }
+  return out;
 }
 } // namespace
 double previewScale(const Face& face, int height, int targetPixels)
@@ -197,10 +371,11 @@ Image render(const Face& face, const Shape& shape, int w, int h, const Paint& p,
       const auto& g = shape.glyphs[i];
       if (x > w + 2 * face.pixels() || y > h + 2 * face.pixels() || y < -2 * face.pixels())
         break;
-      load(f, g.id);
-      auto slot = f->glyph;
-      image.blit(slot->bitmap, std::round(x + (slot->bitmap_left + g.dx * positionScale / 64.) * scale),
-                 std::round(y - (slot->bitmap_top + g.dy * positionScale / 64.) * scale), scale, p.fg);
+      auto raster = load(f, g.id, p.fg);
+      if (raster.status != RasterStatus::Ready && raster.status != RasterStatus::Empty)
+        image.status = raster.status;
+      image.blit(raster.bitmap, std::round(x + (raster.left + g.dx * positionScale / 64.) * scale),
+                 std::round(y - (raster.top + g.dy * positionScale / 64.) * scale), scale, p.fg);
       if (!g.id)
         image.bands.push_back(
             {float(x), float(y + 2), float(std::max(4., g.ax * positionScale / 64. * scale)), 1, pink});
@@ -211,45 +386,48 @@ Image render(const Face& face, const Shape& shape, int w, int h, const Paint& p,
   }
   return image;
 }
-Image glyphImage(const Face& face, unsigned gid, int w, int h, const Paint& p, bool inspect)
+Image glyphImage(const Face& face, unsigned gid, int w, int h, const Paint& p, bool inspect, int padding)
 {
   auto f = face.get();
-  load(f, gid);
-  auto slot = f->glyph;
-  auto& b = slot->bitmap;
-  auto m = slot->metrics;
-  double left = slot->bitmap_left, top = slot->bitmap_top, adv = m.horiAdvance / 64.;
+  auto raster = load(f, gid, p.fg);
+  auto& b = raster.bitmap;
+  auto m = raster.metrics;
+  double left = raster.left, top = raster.top, adv = m.horiAdvance / 64.;
   double x0 = std::min(0., left), x1 = std::max(adv, left + b.width), y0 = std::min(0., top - b.rows),
          y1 = std::max(0., top);
-  double z = std::min((w - 12.) / std::max(1., x1 - x0), (h - 12.) / std::max(1., y1 - y0));
+  double z = std::min((w - 2. * padding) / std::max(1., x1 - x0), (h - 2. * padding) / std::max(1., y1 - y0));
   z = inspect ? (z >= 1 ? floor(z) : z) : std::min(z, 1.);
   double x = round((w - z * (x0 + x1)) / 2), y = round((h + z * (y0 + y1)) / 2);
   if (!inspect)
   {
     Image image(w, h, p.bg);
+    image.status = raster.status;
     image.blit(b, x + left * z, y - top * z, z, p.fg);
     return image;
   }
 
   // The inspector always uploads the original strike, even in enlarged mode.
   Image image(std::max(1u, b.width), std::max(1u, b.rows), p.bg, true);
+  image.status = raster.status;
   image.blit(b, 0, 0, 1., p.fg);
-  image.inspection = std::make_shared<Inspection>(Inspection{w,
-                                                             h,
-                                                             float(x),
-                                                             float(y),
-                                                             float(z),
-                                                             float(left),
-                                                             float(top),
-                                                             float(adv),
-                                                             m.horiBearingX / 64.f,
-                                                             m.horiBearingY / 64.f,
-                                                             m.width / 64.f,
-                                                             m.height / 64.f,
-                                                             p.grid && z >= 3,
-                                                             {}});
+  image.inspection =
+      std::make_shared<Inspection>(Inspection{w,
+                                              h,
+                                              float(x),
+                                              float(y),
+                                              float(z),
+                                              float(left),
+                                              float(top),
+                                              float(adv),
+                                              m.horiBearingX / 64.f,
+                                              m.horiBearingY / 64.f,
+                                              m.width / 64.f,
+                                              m.height / 64.f,
+                                              p.grid && raster.status == RasterStatus::Ready && z >= 3,
+                                              {}});
+  auto slot = f->glyph;
   if (p.outline && !FT_Load_Glyph(f, gid, FT_LOAD_NO_HINTING | FT_LOAD_COLOR) &&
-      slot->format == FT_GLYPH_FORMAT_OUTLINE)
+      slot->format == FT_GLYPH_FORMAT_OUTLINE && slot->outline.n_points)
     decompose(slot->outline, *image.inspection);
   return image;
 }

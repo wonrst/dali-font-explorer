@@ -34,25 +34,39 @@ string matchKeyFor(const string& path, const Request& req)
 void controls(Frame& f, Rect r)
 {
   int x = r.x, y = r.y, w = r.w;
-  f.field({x, y, w - 657, 35}, "family", "Family / alias");
+  auto& s = f.s;
+  bool advanced = s.on("matchOptions");
+  int right = x + w;
+  int familyWidth = w - (advanced ? 700 : 545);
+  f.field({x, y, familyWidth, 35}, "family", "Family / alias");
   f.btn(
-      {x + w - 651, y, 36, 35}, "⌄",
+      {x + familyWidth + 7, y, 36, 35}, "⌄",
       [](State& v)
       {
         v.choice = "family";
-        v["choice"] = "";
+        v["choice"].clear();
         v.first["choice"] = 0;
       },
       false, "Choose installed family");
-  x += w - 600;
-  for (auto k : {"weight", "width", "slant"})
+  x += familyWidth + 52;
+  f.toggle({x, y, 106, 35}, "Charset", "charset");
+  x += 113;
+  auto detail = string(s.on("trim") ? "Trim on" : "Trim off") + "    Wt " + s["weight"] + "   Wd " +
+                s["width"] + "   Sl " + s["slant"];
+  if (advanced)
   {
-    f.text({x, y, 55, 35}, k, 13, dim);
-    f.field({x + 54, y, 59, 35}, k, k);
-    x += 121;
+    for (auto k : {"weight", "width", "slant"})
+    {
+      f.text({x, y, 49, 35}, k, 13, dim);
+      f.field({x + 48, y, 59, 35}, k, k);
+      x += 110;
+    }
+    f.toggle({x, y, 88, 35}, "Trim", "trim");
   }
-  f.toggle({x + 4, y, 109, 35}, "Charset", "charset");
-  f.toggle({x + 121, y, 111, 35}, "Trim", "trim");
+  else
+    f.text({x, y, right - x - 125, 35}, detail, 13, dim);
+  f.toggle({right - 113, y, 113, 35}, "Advanced", "matchOptions");
+  f.conditions += "Weight " + s["weight"] + "   Width " + s["width"] + "   Slant " + s["slant"] + "\n";
 }
 string identity(const Font& a)
 {
@@ -113,26 +127,33 @@ void Workspace::fallback(Frame& f, Rect r)
   profile::Scope timer(profile::stats.fallback);
   controls(f, r);
   y += 44;
-  f.tabs({x, y, w, 39}, {"Candidates", "Pipeline", "Reference", "Languages", "Configurations"});
-  y += 50;
+  bool configs = s.page == Configuration;
+  if (!configs)
+  {
+    f.tabs({x, y, w, 39}, {"Candidates", "Pipeline", "Coverage", "Languages"});
+    f.btn({x + w - 195, y, 195, 32}, "Compare configs  →", [](State& v) { v.go(Configuration, 3); });
+    y += 50;
+  }
   int h = r.y + r.h - y;
-  int t = s.tab[Fallback];
+  int t = configs ? 0 : s.tab[Fallback];
   if (t == 3)
   {
     f.field({x, y, w - 160, 35}, "compare", "Comma-separated languages; default omits lang");
-    f.btn({x + w - 151, y, 151, 35}, "CJK sample",
-          [](State& v)
-          {
-            v["text"] = "骨 直 令 返 海 道";
-            v.reset("text");
-          });
+    f.btn({x + w - 151, y, 151, 35}, "CJK sample", [](State& v) { v.replaceText("骨 直 令 返 海 道"); });
     y += 45;
     h -= 45;
   }
   auto req = request(f);
-  if (t >= 3)
+  if (t == 3)
+    req.language.clear();
+  f.conditions += "Matching: " +
+                  (configs                ? "System vs " + customPath
+                   : s.configPath.empty() ? string("System")
+                                          : s.configPath) +
+                  "   Charset " + (req.charset ? "on" : "off") + "   Trim " + (req.trim ? "on" : "off") + "\n";
+  if (configs || t == 3)
   {
-    compare(f, {x, y, w, h}, req, t == 4);
+    compare(f, {x, y, w, h}, req, configs);
     return;
   }
   auto key = matchKeyFor(s.configPath, req);
@@ -184,8 +205,7 @@ void Workspace::fallback(Frame& f, Rect r)
     f.text({x, y, w, 27}, "DALi Label   /   System configuration • resolved faces unavailable", 13, blue);
     y += 35;
     f.text({x, y, w, 30},
-           "Reference fallback   /   First FcFontSort charset hit per scalar. Sequence shaping is not implied.",
-           14, dim);
+           "First FcFontSort charset hit per scalar    •    Coverage only, not DALi face selection", 14, dim);
     y += 35;
     h -= 138;
     int n = h / 34, start = f.scroll({x, y, w, h}, "runs", points.size(), n);
@@ -296,8 +316,10 @@ void Workspace::compare(Frame& f, Rect r, const Request& req, bool configs)
     r.h -= 42;
   }
   int shown = std::min(int(tags.size()), std::max(1, (r.h - 149) / 62));
-  int start = f.scroll({x, y, w, shown * 62}, "languageRows", tags.size(), shown);
-  s.langRow = configs ? 1 : std::clamp(s.langRow, 0, int(tags.size()) - 1);
+  int start = f.scroll({x, y, w, shown * 62}, configs ? "configRows" : "languageRows", tags.size(), shown);
+  if (!configs)
+    s.langRow = std::clamp(s.langRow, 0, int(tags.size()) - 1);
+  int selectedRow = configs ? 1 : s.langRow;
   auto evaluate = [&](int i)
   {
     auto q = req;
@@ -336,31 +358,32 @@ void Workspace::compare(Frame& f, Rect r, const Request& req, bool configs)
     return result;
   };
   auto baseMatch = evaluate(0);
-  auto selectedMatch = s.langRow == 0 ? baseMatch : evaluate(s.langRow);
+  auto selectedMatch = selectedRow == 0 ? baseMatch : evaluate(selectedRow);
   const auto& first = *baseMatch;
   const auto& chosen = *selectedMatch;
-  string signature;
+  Shape baseline;
   for (int i = start == 0 ? 0 : -1; i < shown; ++i)
   {
     profile::checkpoint();
     int j = i < 0 ? 0 : i + start;
     auto tag = tags[j];
-    auto held = j == 0 ? baseMatch : j == s.langRow ? selectedMatch : evaluate(j);
+    auto held = j == 0 ? baseMatch : j == selectedRow ? selectedMatch : evaluate(j);
     const auto& m = *held;
     int pos = y + i * 62;
     Rect row{x, pos, w - 10, 58};
     if (i >= 0)
     {
-      f.box(row, j == s.langRow ? selected : panel, 5);
+      f.box(row, j == selectedRow ? selected : panel, 5);
       f.text({x + 9, pos, 97, 58}, tag, 14, accent, true);
-      f.hit(
-          row,
-          [j](State& v)
-          {
-            v.langRow = j;
-            v.first["order"] = 0;
-          },
-          identity(m.best));
+      if (!configs)
+        f.hit(
+            row,
+            [j](State& v)
+            {
+              v.langRow = j;
+              v.first["order"] = 0;
+            },
+            identity(m.best));
     }
     if (!m.best.pattern)
     {
@@ -375,11 +398,36 @@ void Workspace::compare(Frame& f, Rect r, const Request& req, bool configs)
     string ids;
     for (auto& g : shaped.glyphs)
       ids += to_string(g.id) + "@" + number(g.ax / 64., 5) + " ";
-    auto sig = m.best.id() + " " + ids;
-    for (auto& g : shaped.glyphs)
-      sig += " " + to_string(g.ay) + "," + to_string(g.dx) + "," + to_string(g.dy);
     if (j == 0)
-      signature = sig;
+      baseline = shaped;
+    auto same = [&](auto equal)
+    {
+      return std::equal(baseline.glyphs.begin(), baseline.glyphs.end(), shaped.glyphs.begin(),
+                        shaped.glyphs.end(), equal);
+    };
+    bool faceChanged = first.best.id() != m.best.id();
+    bool idsChanged = !same([](auto& a, auto& b) { return a.id == b.id; });
+    bool posChanged = !same([](auto& a, auto& b)
+                            { return std::tie(a.ax, a.ay, a.dx, a.dy) == std::tie(b.ax, b.ay, b.dx, b.dy); });
+    string status;
+    if (shaped.missing)
+      status = to_string(shaped.missing) + " missing  ";
+    if (!j)
+      status += "Base";
+    else
+    {
+      if (faceChanged)
+        status += "Face ";
+      if (idsChanged)
+        status += "IDs ";
+      if (posChanged)
+        status += "Pos ";
+      if (status.empty())
+        status = baseline.missing ? "Base missing" : "Same";
+    }
+    status += "  " + number(shaped.x / 64., 4) + " px";
+    if (j && shaped.x != baseline.x)
+      status += " (Δ " + number((shaped.x - baseline.x) / 64., 4) + ")";
     if (i < 0)
       continue;
     int a = w * 28 / 100;
@@ -389,12 +437,31 @@ void Workspace::compare(Frame& f, Rect r, const Request& req, bool configs)
     f.inspect({x + 110, pos + 27, a, 25}, "File", m.best.id());
     f.image({x + 120 + a, pos + 4, specimen, 50}, render(ft, shaped, specimen, 50, {}));
     int x2 = x + a + specimen + 135;
-    f.text({x2, pos, x + w - x2 - 15, 28},
-           number(shaped.x / 64., 5) + " px   •   " +
-               (j == 0             ? "Reference"
-                : sig == signature ? "Same face & positions"
-                                   : "Face or glyphs differ"),
-           13, sig == signature ? dim : warning);
+    Rect summary{x2, pos, x + w - x2 - 15, 28};
+    f.text(summary, status, 13, shaped.missing || faceChanged || posChanged || idsChanged ? warning : dim);
+    string detail = status + "\n" + identity(m.best) + "\n";
+    if (j)
+    {
+      detail += "Base   " + identity(first.best) + "   " + to_string(baseline.missing) + " missing\n";
+      detail += "Output order   /   UTF-8 cluster start · glyph @ advance (x,y) + offset (x,y) px\n";
+      auto describe = [](const Shape& a, size_t n)
+      {
+        if (n >= a.glyphs.size())
+          return string("—");
+        auto& g = a.glyphs[n];
+        return to_string(g.cluster) + " · #" + to_string(g.id) + " @ " + number(g.ax / 64., 5) + ", " +
+               number(g.ay / 64., 5) + " + " + number(g.dx / 64., 5) + ", " + number(g.dy / 64., 5);
+      };
+      for (size_t n = 0; n < std::max(baseline.glyphs.size(), shaped.glyphs.size()) && n < 128; ++n)
+      {
+        auto a = describe(baseline, n), b = describe(shaped, n);
+        if (a != b || faceChanged)
+          detail += a + "   →   " + b + "\n";
+      }
+      if (std::max(baseline.glyphs.size(), shaped.glyphs.size()) > 128)
+        detail += "First 128 output positions only";
+    }
+    f.inspect(summary, "Changes vs first row", detail);
     f.text({x2, pos + 28, x + w - x2 - 15, 25}, ids, 13, blue);
     f.inspect({x2, pos + 28, x + w - x2 - 15, 25}, "Glyph ID @ advance (px)", ids);
   }
@@ -420,10 +487,10 @@ void Workspace::compare(Frame& f, Rect r, const Request& req, bool configs)
   f.text({x + 57, y, col, 30}, tags[0] + "   /   " + to_string(first.sorted.size()) + " candidates", 14, blue,
          true);
   f.text({x + 57 + col, y, col, 30},
-         tags[s.langRow] + "   /   " + to_string(chosen.sorted.size()) + " candidates", 14, accent, true);
+         tags[selectedRow] + "   /   " + to_string(chosen.sorted.size()) + " candidates", 14, accent, true);
   y += 34;
   int h = r.y + r.h - y, n = h / 31;
-  int top = f.scroll({x, y, w, h}, "order", count, n);
+  int top = f.scroll({x, y, w, h}, configs ? "configOrder" : "order", count, n);
   for (int i = top; i < std::min(int(count), top + n); ++i)
   {
     int a = y + (i - top) * 31;
@@ -443,9 +510,20 @@ void Workspace::config(Frame& f, Rect r)
 {
   int x = r.x, y = r.y, w = r.w;
   auto& s = f.s;
-  f.tabs({x, y, w, 38}, {"Environment", "Rule files", "Custom configuration"});
+  f.tabs({x, y, w, 38}, {"Environment", "Rule files", "Configurations", "Compare"});
   y += 54;
-  f.text({x, y, w - 316, 35}, s.configPath.empty() ? "System configuration" : s.configPath, 16, accent, true);
+  if (s.tab[Configuration] == 3)
+  {
+    f.text({x, y, w - 178, 35}, "Fallback request   /   System vs " + (custom ? customPath : "Custom"), 14,
+           blue, true);
+    f.btn({x + w - 165, y, 165, 34}, "Back to Fallback", [](State& v) { v.go(Fallback, v.tab[Fallback]); });
+    y += 45;
+    fallback(f, {x, y, w, r.y + r.h - y});
+    return;
+  }
+  f.text({x, y, w - 316, 35},
+         s.configPath.empty() ? "Active matching · System" : "Active matching · " + s.configPath, 16, accent,
+         true);
   f.btn(
       {x + w - 304, y, 133, 34}, "Use system",
       [](State& v)
@@ -458,10 +536,10 @@ void Workspace::config(Frame& f, Rect r)
   y += 50;
   if (s.tab[Configuration] == 2)
   {
-    f.text({x, y, w, 32}, "Open a complete Fontconfig XML file in an isolated FcConfig", 17, fg, true);
+    f.text({x, y, w, 32}, "Configuration path    /    Isolated Fontconfig XML", 17, fg, true);
     y += 42;
     f.field({x, y, w - 290, 36}, "config", "Absolute path to fonts.conf");
-    f.btn({x + w - 280, y, 130, 36}, "Load & select",
+    f.btn({x + w - 280, y, 130, 36}, custom && s["config"] == customPath ? "Reload & select" : "Load & select",
           [](State& v)
           {
             if (v["config"].empty())
@@ -470,7 +548,7 @@ void Workspace::config(Frame& f, Rect r)
             v.file.clear();
             ++v.reload;
           });
-    f.btn({x + w - 140, y, 140, 36}, "Compare  →", [](State& v) { v.go(Fallback, 4); });
+    f.btn({x + w - 140, y, 140, 36}, "Compare  →", [](State& v) { v.go(Configuration, 3); });
     y += 55;
     f.text({x, y, w, 29},
            "Read-only. Custom rules affect matching here and in Fallback. DALi and the installed font list "
@@ -479,7 +557,7 @@ void Workspace::config(Frame& f, Rect r)
     y += 46;
     if (custom)
     {
-      f.text({x, y, w, 32}, "Loaded   /   " + customPath, 14, blue, true);
+      f.text({x, y, w, 32}, "Loaded for comparison   /   " + customPath, 14, blue, true);
       y += 44;
       f.rows({x, y, w, r.y + r.h - y}, "custom", environment(custom.get()), 185);
     }

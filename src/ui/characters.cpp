@@ -130,15 +130,14 @@ void browser(Workspace& ws, Frame& f, Rect r)
               v.toggles.erase(k);
             v.gid = -1;
             v.first["fonts"] = v.first["glyphs"] = 0;
-            v["text"] = utf8(cp);
-            v.reset("text");
-            v.go(Fonts, 2);
+            v.supporting = cp;
+            v.go(Fonts, GlyphsTab);
           });
     f.btn({x + w - 100, y, 100, 34}, "+ Builder",
           [cp](State& v)
           {
             append(v, utf8(cp));
-            v.go(Unicode, 4);
+            v.go(Unicode, BuilderTab);
           });
   }
   f.rows({x, y + 44, w, h - 44}, "properties", properties(cp), std::min(181, w / 2));
@@ -192,7 +191,7 @@ void inspector(Frame& f, Rect r, const Analysis& a)
     }
   }
 }
-void builder(Frame& f, Rect r, const Analysis& a)
+void builder(Frame& f, Rect r, const std::vector<Point>& points)
 {
   int x = r.x, y = r.y, w = r.w;
   f.field({x, y, w - 599, 34}, "codes", "U+1F469 200D 1F4BB");
@@ -211,12 +210,7 @@ void builder(Frame& f, Rect r, const Analysis& a)
             text += t;
         });
   f.btn({x + w - 229, y, 132, 34}, "Analyze string", [](State& v) { v.go(Unicode); });
-  f.btn({x + w - 88, y, 88, 34}, "Clear",
-        [](State& v)
-        {
-          v["text"] = "";
-          v.reset("text");
-        });
+  f.btn({x + w - 88, y, 88, 34}, "Clear", [](State& v) { v.replaceText(""); });
   y += 47;
   int i = 0;
   for (auto& [k, v] : Rows{{"VS15", "︎"},
@@ -252,10 +246,10 @@ void builder(Frame& f, Rect r, const Analysis& a)
         false, delta ? "Move selected code point" : "Remove selected code point");
   f.text({x + left + 18, y, w - left - 18, 33}, "Export   /   Select a row to copy", 15, blue, true);
   y += 44;
-  int h = r.y + r.h - y, n = h / 36, top = f.scroll({x, y, left, h}, "build", a.points.size(), n);
-  for (int j = top; j < std::min(top + n, int(a.points.size())); ++j)
+  int h = r.y + r.h - y, n = h / 36, top = f.scroll({x, y, left, h}, "build", points.size(), n);
+  for (int j = top; j < std::min(top + n, int(points.size())); ++j)
   {
-    int cp = a.points[j].cp;
+    int cp = points[j].cp;
     Rect row{x, y + 36 * (j - top), left - 12, 34};
     f.box(row, j == f.s.point ? selected : panel, 4);
     f.text({x + 10, row.y, left - 30, 34},
@@ -281,10 +275,34 @@ void builder(Frame& f, Rect r, const Analysis& a)
 
 // Use the installed color face for single-glyph thumbnails only. The enlarged sample and
 // the sequence list retain DALi fallback. Neither is a sequence support test.
+int Workspace::emojiGlyph(int index)
+{
+  if (!emojiFace)
+    return -1;
+  int& cached = emojiGlyphs[index];
+  if (cached != -2)
+    return cached;
+  const auto& text = emoji[index];
+  auto points = decode(text);
+  if (text.find("\uFE0E") == string::npos &&
+      (points.size() > 1 || u_hasBinaryProperty(points.front().cp, UCHAR_EMOJI_PRESENTATION)))
+  {
+    try
+    {
+      auto shape = emojiFace->shape(text, {});
+      if (!shape.missing && shape.glyphs.size() == 1)
+        return cached = int(shape.glyphs.front().id);
+    }
+    catch (const std::runtime_error&)
+    {
+    }
+  }
+  return cached = -1;
+}
 void Workspace::emojiGrid(Frame& f, Rect r)
 {
   auto& s = f.s;
-  if (!emojiFace)
+  if (!emojiFace && !noEmojiFace)
   {
     emojiFamily.clear();
     for (auto& font : catalog.fonts)
@@ -303,88 +321,143 @@ void Workspace::emojiGrid(Frame& f, Rect r)
         }
       }
   }
+  noEmojiFace = !emojiFace;
   auto g = f.grid(r, "emojiGrid", emojiHits.size(), 78, 74);
   if (!std::binary_search(emojiHits.begin(), emojiHits.end(), s.emojiIndex))
     s.emojiIndex = emojiHits.front();
-  Image canvas(r.w - 8, g.rows * 74, panel);
+  profile::Scope timer(profile::stats.compose);
   if (!emojiFace)
     f.recycle(g.begin, g.end - g.begin, 1);
-  for (int j = g.begin; j < g.end; ++j)
+  emojiGlyphs.resize(emoji.size(), -2);
+  emojiRows.resize(g.rows);
+  // Keep overlapping rows in their existing DALi texture slots as they move.
+  f.images.resize(g.rows);
+  for (int row = 0; row < g.rows; ++row)
   {
-    profile::checkpoint();
-    int i = emojiHits[j], left = j % g.columns * g.stride, top = (j / g.columns - g.top) * 74;
-    Rect cell{r.x + left, r.y + top, g.stride - 8, 70};
-    bool active = i == s.emojiIndex;
-    unsigned bg = active ? selected : panel;
-    if (active)
+    int begin = g.begin + row * g.columns, end = std::min(begin + g.columns, g.end);
+    int slot = (g.top + row) % g.rows;
+    int selectedIndex = -1;
+    for (int j = begin; j < end; ++j)
+      if (emojiHits[j] == s.emojiIndex)
+        selectedIndex = s.emojiIndex;
+    auto& old = emojiRows[slot];
+    auto pixels = old.pixels.lock();
+    std::shared_ptr<Image> canvas;
+    if (!pixels || old.first != begin || old.selected != selectedIndex || old.width != r.w)
     {
-      canvas.bands.push_back({float(left), float(top + 68), float(cell.w), 2, accent});
-      for (int k = 0; k < cell.h; ++k)
-        std::fill_n(canvas.data.begin() + (top + k) * canvas.w + left, cell.w, opaque(bg));
+      canvas = std::make_shared<Image>(r.w - 8, 74, panel);
     }
-    auto& text = emoji[i];
-    bool rendered = false;
-    auto points = decode(text);
-    bool colorPresentation =
-        points.size() > 1 || u_hasBinaryProperty(points.front().cp, UCHAR_EMOJI_PRESENTATION);
-    if (emojiFace && text.find("\uFE0E") == string::npos && colorPresentation)
+    else
+      ++profile::stats.rowReuse;
+    for (int j = begin; j < end; ++j)
     {
-      try
+      profile::checkpoint();
+      int i = emojiHits[j], left = (j - begin) * g.stride;
+      Rect cell{r.x + left, r.y + row * 74, g.stride - 8, 70};
+      bool active = i == selectedIndex;
+      auto bg = active ? selected : panel;
+      if (canvas && active)
       {
-        auto shaped = emojiFace->shape(text, {});
-        if (!shaped.missing && shaped.glyphs.size() == 1)
+        canvas->bands.push_back({float(left), 68.f, float(cell.w), 2, accent});
+        for (int k = 0; k < cell.h; ++k)
+          std::fill_n(canvas->data.begin() + k * canvas->w + left, cell.w, opaque(bg));
+      }
+      int gid = emojiGlyph(i);
+      if (canvas && gid >= 0)
+      {
+        try
         {
-          unsigned gid = shaped.glyphs.front().id;
-          auto image = emojiTiles.get({emojiFaceId, gid, 54, 46, bg},
-                                      [&] { return glyphImage(*emojiFace, gid, 54, 46, {bg, fg}); });
-          for (int k = 0; k < image->h; ++k)
-            std::copy_n(image->data.begin() + k * image->w, image->w,
-                        canvas.data.begin() + (top + 12 + k) * canvas.w + left + (cell.w - image->w) / 2);
-          rendered = true;
+          // Keep the same 42 × 34 content box and one pixel for rounded
+          // bearings. The rest of the margin already exists in the row.
+          auto image = emojiTiles.get({emojiFaceId, unsigned(gid), 44, 36, bg},
+                                      [&] { return glyphImage(*emojiFace, gid, 44, 36, {bg, fg}, false, 1); });
+          if (image->status != RasterStatus::Ready)
+            gid = emojiGlyphs[i] = -1;
+          else
+            for (int k = 0; k < image->h; ++k)
+              std::copy_n(image->data.begin() + k * image->w, image->w,
+                          canvas->data.begin() + (17 + k) * canvas->w + left + (cell.w - image->w) / 2);
+        }
+        catch (const std::runtime_error&)
+        {
+          gid = emojiGlyphs[i] = -1;
         }
       }
-      catch (const std::runtime_error&)
-      { /* Keep the original DALi sequence below. */
+      if (gid < 0)
+      {
+        ++profile::stats.fallbackLabels;
+        f.text(cell, emoji[i], 31, fg, false, true);
       }
+      else
+        ++profile::stats.colorTiles;
+      f.hit(cell, [i](State& v) { v.emojiIndex = i; }, sequence(emoji[i]));
     }
-    if (!rendered)
-      f.text(cell, text, 31, fg, false, true);
-    f.hit(cell, [i](State& v) { v.emojiIndex = i; }, sequence(text));
+    if (canvas)
+    {
+      pixels = std::move(canvas);
+      old = {begin, selectedIndex, r.w, pixels};
+    }
+    f.images[slot] = {{r.x, r.y + row * 74, r.w - 8, 74}, pixels};
   }
-  f.image({r.x, r.y, canvas.w, canvas.h}, std::move(canvas));
 }
 void Workspace::unicode(Frame& f, Rect r)
 {
   auto& s = f.s;
   int x = r.x, y = r.y, w = r.w;
-  f.tabs({x, y, w, 40}, {"String", "Characters", "Runs", "Emoji", "Builder", "Normalization"});
+  f.tabs({x, y, w, 40}, {"String Inspector", "Characters", "Emoji", "Builder"});
   y += 55;
   int tab = s.tab[Unicode], h = r.y + r.h - y;
-  if (tab == 1)
+  if (tab == CharactersTab)
   {
     browser(*this, f, {x, y, w, h});
     return;
   }
-  if (tab == 3)
+  if (tab == EmojiTab)
   {
     if (emoji.empty())
     {
-      emoji = emojiSequences();
-      emoji.insert(emoji.begin(),
-                   {"❤", "❤︎", "❤️", "🇰🇷", "🇺🇸", "👍", "👍🏽", "👩‍💻", "👨‍👩‍👧‍👦", "1️⃣",
-                    "🏳️‍🌈", fromCodes("1F3F4 E0067 E0062 E0065 E006E E0067 E007F")});
+      emoji = {"❤",
+               "❤︎",
+               "❤️",
+               "🇰🇷",
+               "🇺🇸",
+               "👍",
+               "👍🏽",
+               "👩‍💻",
+               "👨‍👩‍👧‍👦",
+               "1️⃣",
+               "🏳️‍🌈",
+               fromCodes("1F3F4 E0067 E0062 E0065 E006E E0067 E007F")};
+      examples = emoji.size();
+      for (auto& seq : emojiSequences())
+      {
+        if (std::find(emoji.begin(), emoji.begin() + examples, seq) != emoji.begin() + examples)
+          rgiExamples.insert(seq);
+        else
+          emoji.push_back(std::move(seq));
+      }
     }
+    auto origin = [&](size_t n) -> string
+    {
+      if (n >= examples)
+        return "ICU RGI emoji";
+      return rgiExamples.count(emoji[n]) ? "Example · ICU RGI" : "Example sequence";
+    };
     f.field({x, y, w - 515, 35}, "emoji", "Search first character name, code or sequence");
     f.toggle({x + w - 92, y, 92, 35}, "Grid", "emojiTiles");
     f.text({x + w - 503, y, 395, 35},
-           "12 examples + " + to_string(emoji.size() - 12) + " ICU RGI    /    Unicode " + unicodeVersion(), 14,
-           dim, true);
+           to_string(emoji.size()) + " unique   /   " +
+               to_string(emoji.size() - examples + rgiExamples.size()) + " ICU RGI   /   Unicode " +
+               unicodeVersion(),
+           14, dim, true);
     y += 52;
     h -= 52;
     auto& hits = emojiHits;
     auto q = fold(s["emoji"]);
     if (!emojiReady || q != emojiKey)
     {
+      profile::Scope timer(profile::stats.emojiSearch);
+      emojiRows.clear();
       emojiReady = false;
       hits.clear();
       emojiKey = q;
@@ -412,13 +485,16 @@ void Workspace::unicode(Frame& f, Rect r)
       auto t = emoji[s.emojiIndex];
       f.box({x, y, w, 162}, panel, radius);
       f.text({x, y, w, 162}, t, 80, fg, false, true);
-      f.text({x, y + 177, w, 32}, s.emojiIndex < 12 ? "Example sequence" : "ICU RGI emoji", heading, fg, true);
+      f.text({x, y + 177, w, 32}, origin(s.emojiIndex), heading, fg, true);
       f.text({x, y + 215, w, 32}, sequence(t), 13, blue);
       f.inspect({x, y + 215, w, 32}, "Sequence", sequence(t));
       int pos = y + 265;
       if (h >= 427)
       {
-        auto source = emojiFamily.empty() ? string("DALi fallback") : emojiFamily + " / DALi fallback";
+        auto source = emojiGlyphs[s.emojiIndex] >= 0 ? emojiFamily : string("DALi Label");
+        if (emojiGlyphs[s.emojiIndex] >= 0)
+          f.conditions += "Grid   " + emojiFaceId + "\n";
+        source += "    ·    Preview  DALi Label";
         f.text({x, y + 396, w, 30}, "Grid   ·   " + source, small, dim);
         f.inspect({x, y + 396, w, 30}, "Preview source", source);
       }
@@ -430,8 +506,7 @@ void Workspace::unicode(Frame& f, Rect r)
                                  : "Inspect shaping",
               [t, page](State& v)
               {
-                v["text"] = t;
-                v.reset("text");
+                v.replaceText(t);
                 v.go(page);
               });
         pos += 42;
@@ -447,7 +522,7 @@ void Workspace::unicode(Frame& f, Rect r)
       f.text({x + 6, pos, 88, 49}, t, 25, fg, false, true);
       auto seq = sequence(t);
       f.text({x + 98, pos, w - 505, 49}, seq, 13, blue);
-      f.inspect({x + 98, pos, w - 505, 49}, "Sequence", seq);
+      f.inspect({x + 98, pos, w - 505, 49}, origin(hits[j]), seq);
       int i = 0;
       for (auto page : {Unicode, Fallback, Shaping})
       {
@@ -457,22 +532,42 @@ void Workspace::unicode(Frame& f, Rect r)
                                  : "Shape",
               [t, page](State& v)
               {
-                v["text"] = t;
-                v.reset("text");
+                v.replaceText(t);
                 v.go(page);
               });
       }
     }
     return;
   }
-  if (analyzedText != s["text"])
+  if (tab == StringTab)
   {
-    analysis = analyze(s["text"]);
+    int left = x;
+    for (auto [title, part] : std::initializer_list<std::pair<string, StringSection>>{
+             {"Code points", CodePoints}, {"Graphemes & runs", Runs}, {"Normalization", Normalization}})
+    {
+      f.btn({left, y, 166, 32}, title, [part](State& v) { v.stringSection = part; }, s.stringSection == part);
+      if (s.stringSection == part)
+        f.conditions += title + "\n";
+      left += 174;
+    }
+    y += 44;
+    h -= 44;
+  }
+  bool runs = tab == StringTab && s.stringSection == Runs;
+  if (tab == BuilderTab)
+  {
+    builder(f, {x, y, w, h}, decode(s["text"]));
+    return;
+  }
+  if (s.stringSection != Normalization &&
+      (analyzedText != s["text"] || (runs && analysis.bidi.empty() && !s["text"].empty())))
+  {
+    analysis = analyze(s["text"], runs);
     analyzedText = s["text"];
   }
-  if (tab == 0)
+  if (s.stringSection == CodePoints)
     inspector(f, {x, y, w, h}, analysis);
-  if (tab == 2)
+  if (runs)
   {
     int col = w / 3;
     f.text({x, y, col, 32}, "Graphemes   /   ICU extended", 14, accent, true);
@@ -488,14 +583,12 @@ void Workspace::unicode(Frame& f, Rect r)
     f.rows({x + col, y + 40, col - 8, h - 40}, "scripts", analysis.scripts, 110);
     f.rows({x + 2 * col, y + 40, col - 8, h - 40}, "bidi", analysis.bidi, 110);
   }
-  if (tab == 4)
-    builder(f, {x, y, w, h}, analysis);
-  if (tab == 5)
+  if (s.stringSection == Normalization)
   {
     int row = std::min(119, h / 5);
     for (auto& [k, v] : normalization(s["text"]))
     {
-      auto a = analyze(v);
+      auto a = analyze(v, false);
       f.box({x, y, w, row - 7}, panel, 7);
       f.text({x + 16, y, 100, row - 6}, k, 16, accent, true);
       f.text({x + 122, y, w - 480, row / 2}, v, 20);

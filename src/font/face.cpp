@@ -10,6 +10,7 @@
 #include FT_FONT_FORMATS_H
 #include FT_GLYPH_H
 #include FT_BBOX_H
+#include FT_COLOR_H
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -169,6 +170,20 @@ Rows Face::details(const Font& src) const
               {"Color", yes(FT_HAS_COLOR(f))},
               {"Variable", yes(FT_HAS_MULTIPLE_MASTERS(f))},
               {"Active size", to_string(pixels()) + " px"}};
+  if (FT_HAS_COLOR(f))
+  {
+    for (auto tag : {HB_TAG('C', 'O', 'L', 'R'), HB_TAG('C', 'P', 'A', 'L')})
+    {
+      FT_Byte value[2];
+      FT_ULong len = 2;
+      if (!FT_Load_Sfnt_Table(f, tag, 0, value, &len) && len == 2)
+        out.emplace_back(tagName(tag) + " version", to_string(value[0] * 256 + value[1]));
+    }
+    FT_Palette_Data data{};
+    if (!FT_Palette_Data_Get(f, &data) && data.num_palettes)
+      out.emplace_back("Palettes", to_string(data.num_palettes) + " × " + to_string(data.num_palette_entries) +
+                                       " entries • default #0");
+  }
   if (!axisInfo.empty())
     out.emplace_back("Axes", axisInfo);
   if (FT_IS_SCALABLE(f))
@@ -195,24 +210,28 @@ Rows Face::details(const Font& src) const
         out.emplace_back(tag, "Absent");
   return out;
 }
-Rows Face::glyphDetails(unsigned gid) const
+Rows Face::glyphDetails(unsigned gid, const Image* strike) const
 {
   auto f = get();
-  check(FT_Load_Glyph(f, gid, FT_LOAD_COLOR | FT_LOAD_NO_HINTING), "Load glyph");
+  if (gid >= unsigned(f->num_glyphs))
+    throw std::invalid_argument("Invalid glyph ID");
+  if (auto error = FT_Load_Glyph(f, gid, FT_LOAD_COLOR | FT_LOAD_NO_HINTING))
+    return {{"Glyph ID", to_string(gid)}, {"Load failed", "FreeType error " + to_string(error)}};
   auto slot = f->glyph;
   char glyphName[256] = {};
   bool named = FT_HAS_GLYPH_NAMES(f) && !FT_Get_Glyph_Name(f, gid, glyphName, sizeof glyphName);
   const auto m = slot->metrics;
   auto pair = [](FT_Pos x, FT_Pos y) { return number(x / 64., 5) + " × " + number(y / 64., 5) + " px"; };
+  bool outline = slot->format == FT_GLYPH_FORMAT_OUTLINE && slot->outline.n_points;
   Rows out = {{"Glyph ID", to_string(gid)},
               {"Name", named ? glyphName : "Unavailable"},
               {"H / V advance", pair(m.horiAdvance, m.vertAdvance)},
               {"H bearing X/Y", pair(m.horiBearingX, m.horiBearingY)},
               {"V bearing X/Y", pair(m.vertBearingX, m.vertBearingY)},
               {"Width / height", pair(m.width, m.height)},
-              {"Outline", yes(slot->format == FT_GLYPH_FORMAT_OUTLINE)},
+              {"Base outline", yes(outline)},
               {"Vertical data", FT_HAS_VERTICAL(f) ? "Font" : "FT synthesized"}};
-  if (slot->format == FT_GLYPH_FORMAT_OUTLINE)
+  if (outline)
   {
     FT_BBox bounds;
     if (!FT_Outline_Get_BBox(&slot->outline, &bounds))
@@ -226,14 +245,38 @@ Rows Face::glyphDetails(unsigned gid) const
     FT_Done_Glyph(glyph);
     out.emplace_back("Control box", box(b, 64) + " px");
   }
-  if (!FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL))
+  if (FT_HAS_COLOR(f))
   {
-    auto& b = slot->bitmap;
-    out.emplace_back("Bitmap", to_string(b.width) + " × " + to_string(b.rows) + " px" +
-                                   (b.pixel_mode == FT_PIXEL_MODE_BGRA ? " • BGRA" : ""));
+    FT_LayerIterator it{};
+    FT_UInt id, index;
+    if (FT_Get_Color_Glyph_Layer(f, gid, &id, &index, &it))
+      out.emplace_back("COLRv0", to_string(it.num_layers) + " layers • CPAL #0");
+#if FREETYPE_MAJOR > 2 || FREETYPE_MINOR >= 11
+    FT_OpaquePaint root{};
+    if (FT_Get_Color_Glyph_Paint(f, gid, FT_COLOR_NO_ROOT_TRANSFORM, &root))
+    {
+      FT_COLR_Paint p{};
+      auto desc = FT_Get_Paint(f, root, &p) && p.format == FT_COLR_PAINTFORMAT_COLR_LAYERS
+                      ? to_string(p.u.colr_layers.layer_iterator.num_layers) + " paint layers"
+                      : "Paint graph";
+      out.emplace_back("COLRv1", desc + " • CPAL #0");
+    }
+#endif
+  }
+  std::optional<Image> local;
+  if (!strike)
+  {
+    local = glyphImage(*this, gid, 64, 64, {}, true);
+    strike = &*local;
+  }
+  if (strike->status == RasterStatus::Ready)
+  {
+    auto& g = *strike->inspection;
+    out.emplace_back("Bitmap", to_string(strike->w) + " × " + to_string(strike->h) + " px");
+    out.emplace_back("Left / top", number(g.left) + " / " + number(g.top) + " px");
   }
   else
-    out.emplace_back("Bitmap", "Render failed");
+    out.emplace_back("Bitmap", strike->issue());
   return out;
 }
 Shape Face::shape(const std::string& text, const Params& p) const
@@ -274,6 +317,7 @@ Shape Face::shape(const std::string& text, const Params& p) const
       throw std::invalid_argument("Invalid feature: " + s);
     features.push_back(feat);
   }
+  ++profile::stats.hbCalls;
   hb_shape(font.get(), b.get(), features.data(), features.size());
   if (!hb_buffer_allocation_successful(b.get()))
     throw std::runtime_error("Shaping allocation failed");

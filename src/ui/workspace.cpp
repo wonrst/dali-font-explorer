@@ -40,8 +40,24 @@ string flatten(const Rows& rows)
     out += k + "\t" + v + "\n";
   return out;
 }
+void State::replaceText(const string& value)
+{
+  auto& text = input["text"];
+  if (value == text)
+    return;
+  previousText = std::make_shared<const string>(std::move(text));
+  text = value;
+  reset("text");
+}
 void State::reset(const string& key)
 {
+  if (key == "search" || key == "format" || key == "langFilter" || key == "contains" || key == "weightFilter" ||
+      key == "glyph" || key == "glyphBlock")
+    supportError.clear();
+  if (key == "path" || key == "index")
+    input["pinAxes"].clear();
+  if (key == "pathB" || key == "indexB")
+    input["axesB"].clear();
   if (key == "text")
   {
     point = 0;
@@ -54,7 +70,7 @@ void State::reset(const string& key)
     first["characters"] = first["characterGrid"] = 0;
   else if (key == "glyph" || key == "glyphBlock")
   {
-    first["glyphs"] = 0;
+    first["glyphs"] = first["glyphInfo"] = 0;
     gid = -1;
   }
   else if (key == "compare")
@@ -87,6 +103,8 @@ void State::chooseFont(const string& id)
     gid = -1;
     toggles.erase("enlarge");
     input["axes"] = "";
+    if (!pinned("B"))
+      input["axesB"].clear();
     first["glyphs"] = first["info"] = first["styles"] = 0;
   }
   fontId = id;
@@ -96,6 +114,18 @@ LabelSpec& Frame::text(Rect r, const string& value, int size, unsigned color, bo
   labels.push_back({r, value, size, color, emphasis, center, false, {}, {}, {}});
   return labels.back();
 }
+string Frame::report() const
+{
+  string result = conditions;
+  for (auto& field : fields)
+    if (auto it = s.input.find(field.key); it != s.input.end() && !it->second.empty())
+      result += field.key + " = " + it->second + "\n";
+  for (auto& label : labels)
+    if (!label.action && label.r.x >= 180 && label.r.y >= 65 && label.r.y < h - 32 && label.value != "px" &&
+        !label.value.empty() && !label.specimen)
+      result += label.value + "\n";
+  return result;
+}
 void Frame::hit(Rect r, Action action, string tip)
 {
   hits.push_back({r, std::move(action), std::move(tip)});
@@ -103,7 +133,7 @@ void Frame::hit(Rect r, Action action, string tip)
 void Frame::btn(Rect r, const string& title, Action fn, bool on, string tip)
 {
   box(r, on ? selected : button, radius);
-  text({r.x + 3, r.y, r.w - 6, r.h}, title, 13, on ? accent : fg, true, true);
+  text({r.x + 3, r.y, r.w - 6, r.h}, title, 13, on ? accent : fg, true, true).action = true;
   hit(r, std::move(fn), tip.empty() ? title : tip);
 }
 void Frame::toggle(Rect r, const string& title, const string& key)
@@ -115,7 +145,7 @@ void Frame::toggle(Rect r, const string& title, const string& key)
         if (!v.toggles.erase(key))
           v.toggles.insert(key);
         if (key == "mono" || key == "color" || key == "variable")
-          v.first["fonts"] = 0;
+          v.reset("search");
         if (key == "byId")
         {
           v.first["glyphs"] = 0;
@@ -142,7 +172,9 @@ void Frame::tabs(Rect r, const std::vector<string>& titles)
     int width = std::min(int(t.size() * 8 + 30), r.w / int(titles.size()));
     bool chosen = s.tab[s.page] == i;
     Rect area{x, r.y, width, r.h};
-    text(area, t, 14, chosen ? accent : dim, true, true);
+    text(area, t, 14, chosen ? accent : dim, true, true).action = true;
+    if (chosen)
+      conditions += t + "\n";
     if (chosen)
       box({x, r.y + r.h - 2, width, 2}, accent, 1, true);
     hit(area, [i](State& v) { v.tab[v.page] = i; }, t);
@@ -216,25 +248,32 @@ int Frame::size()
 }
 Params Frame::params()
 {
+  auto pinnedKey = s.pinned() ? "pinAxes" : "axes";
   return {s["lang"],
           s["script"],
           s["direction"],
           s["features"],
-          s["axes"],
+          s[pinnedKey],
           size(),
           s["level"].empty() ? 0 : integer(s["level"], 0, 2, "Cluster level")};
 }
 Paint Frame::paint()
 {
-  auto rgb = [](const string& t)
+  if (s.page == Fonts && s.tab[Fonts] == PreviewTab)
   {
-    unsigned v = 0;
-    auto r = std::from_chars(t.data(), t.data() + t.size(), v, 16);
-    if (t.size() != 6 || r.ec != std::errc() || r.ptr != t.data() + t.size())
-      throw std::invalid_argument("Enter a six-digit RGB color");
-    return v;
-  };
-  return {rgb(s["bg"]), rgb(s["fg"]), s.on("baseline"), s.on("metrics"), s.on("grid"), s.on("outline")};
+    auto parse = [&](const string& text, unsigned& value)
+    {
+      unsigned color = 0;
+      auto r = std::from_chars(text.data(), text.data() + text.size(), color, 16);
+      if (text.size() == 6 && r.ec == std::errc() && r.ptr == text.data() + text.size())
+        value = color;
+      else
+        s.notice = "Enter six RGB hex digits. Showing the last valid color.";
+    };
+    parse(s["bg"], s.background);
+    parse(s["fg"], s.foreground);
+  }
+  return {s.background, s.foreground, s.on("baseline"), s.on("metrics"), s.on("grid"), s.on("outline")};
 }
 void Frame::preview(Rect r, const string& family, int weight, int width, int slant, const Paint& p)
 {
@@ -300,9 +339,13 @@ void Workspace::refresh(State& s)
     catalog = std::move(updated);
     type = theme::resolve(catalog);
     generation = s.refresh;
+    s.supportError.clear();
     filterKey.clear();
     samples.clear();
     emojiTiles.clear();
+    emojiRows.clear();
+    emojiGlyphs.clear();
+    noEmojiFace = false;
     emojiFace.reset();
     emojiFamily.clear();
     s.notice = "System catalog refreshed";
@@ -362,6 +405,9 @@ void Workspace::choices(Frame& f, Rect r)
       if (font.family != choices.back())
         choices.push_back(font.family);
   }
+  else if (s.choice == "weightFilter")
+    choices = {"Any weight",   "Thin (0)",        "Extra Light (40)", "Light (50)",       "Regular (80)",
+               "Medium (100)", "Semi Bold (180)", "Bold (200)",       "Extra Bold (205)", "Black (210)"};
   else if (s.choice == "sample")
     choices = exampleTexts;
   else
@@ -383,14 +429,93 @@ void Workspace::choices(Frame& f, Rect r)
         [t](State& v)
         {
           auto k = v.choice == "sample" ? "text" : v.choice == "language" ? "lang" : v.choice;
-          v[k] = t;
-          v.reset(k);
+          if (k == "text")
+            v.replaceText(t);
+          else
+          {
+            if (k == "weightFilter")
+            {
+              auto pos = t.find('(');
+              v[k] = pos == string::npos ? "" : t.substr(pos + 1, t.size() - pos - 2);
+            }
+            else
+              v[k] = t;
+            v.reset(k);
+          }
           v.choice.clear();
           v["choice"] = "";
         },
         t);
   }
 }
+namespace
+{
+void sharedInputs(Frame& f, Rect& body)
+{
+  auto& s = f.s;
+  int x = body.x, w = body.w, height = f.h;
+  int tab = s.tab[s.page];
+  bool preview = s.page == Fonts && tab == PreviewTab;
+  bool matching = s.page == Fallback || (s.page == Configuration && tab == 3);
+  bool language = preview || s.page == Shaping || (matching && !(s.page == Fallback && tab == 3));
+  bool size = s.page == Shaping || matching || (s.page == Fonts && !(tab == DetailsTab && s.on("fileFaces")));
+  bool text = preview || s.page == Shaping ||
+              (matching && (s.page != Fallback || tab != 1 || s.on("charset"))) ||
+              (s.page == Unicode && (tab == StringTab || tab == BuilderTab));
+  int right = x + w;
+  int end = right - (language ? 153 : 0) - (size ? 95 : 0);
+  if (text)
+  {
+    int restore = s.previousText ? 88 : 0;
+    f.field({x, 65, end - x - 103 - restore, 48}, "text", "Enter or paste test text", true);
+    f.btn({end - 92 - restore, 70, 85, 36}, "Samples",
+          [](State& v)
+          {
+            v.choice = "sample";
+            v["choice"].clear();
+            v.first["choice"] = 0;
+          });
+    if (restore)
+      f.btn(
+          {end - 88, 70, 81, 36}, "Restore",
+          [](State& v)
+          {
+            if (v.previousText)
+            {
+              v["text"] = *v.previousText;
+              v.previousText.reset();
+              v.reset("text");
+            }
+          },
+          false, "Restore the previous test text");
+  }
+  else
+  {
+    body = {x, 70, w, height - 117};
+    end = right - (s.page == Fonts ? 570 : 612);
+  }
+  int line = text ? 70 : 17;
+  if (size)
+  {
+    f.field({end, line, 60, 36}, "size", "Size");
+    f.text({end + 66, line, 25, 36}, "px", 14, dim);
+  }
+  if (language)
+  {
+    int left = text ? right - 145 : end + 96;
+    f.field({left, line, 105, 36}, "lang", "Language");
+    f.btn(
+        {left + 108, line, 37, 36}, "⌄",
+        [](State& v)
+        {
+          v.choice = "language";
+          v["choice"].clear();
+          v.first["choice"] = 0;
+        },
+        false, "Choose language");
+  }
+}
+} // namespace
 Frame Workspace::build(State state, int width, int height)
 {
   auto begin = std::chrono::steady_clock::now();
@@ -417,9 +542,14 @@ Frame Workspace::build(State state, int width, int height)
     if (best.pattern)
       extra[best.id()] = best;
   }
-  if (s.page != Unicode || s.tab[Unicode] != 3 || !s.on("emojiTiles"))
+  if (s.page != Unicode || s.tab[Unicode] != EmojiTab || !s.on("emojiTiles"))
     emojiFace.reset();
   auto chosen = selectedFont(s);
+  if (s.supporting >= 0)
+  {
+    support(s, chosen);
+    chosen = selectedFont(s);
+  }
   if (chosen.pattern && chosen.id() != s.fontId)
     s.chooseFont(chosen.id());
   const int side = 166, x = side + 22, w = width - x - 22;
@@ -461,13 +591,20 @@ Frame Workspace::build(State state, int width, int height)
   f.hit({12, height - 188, 145, 73}, [](State& v) { v.go(Fonts); }, chosen.id());
   f.btn({18, height - 87, 30, 29}, "−", [](State& v) { v.zoom = std::max(80, v.zoom - 10); });
   f.text({49, height - 87, 64, 29}, to_string(s.zoom) + "%", 13, dim, true, true);
+  f.hit({49, height - 87, 64, 29}, [](State& v) { v.zoom = 100; }, "Reset interface scale to 100%");
   f.btn({114, height - 87, 30, 29}, "+", [](State& v) { v.zoom = std::min(160, v.zoom + 10); });
-  f.text({x, 15, w - 350, 39}, pages[s.page], title, fg);
-  f.text({x + w - 349, 19, 220, 31}, s.configPath.empty() ? "System Fontconfig" : "Custom Fontconfig", 13,
+  f.text({x, 15, w - 470, 39}, pages[s.page], title, fg);
+  f.conditions = string(pages[s.page]) + "\n";
+  if (s.page == Fonts)
+  {
+    f.btn({x + w - 473, 18, 112, control}, "Refresh  F5", [](State& v) { ++v.refresh; });
+    f.conditions += "System catalog   " + s.fontId + "\n";
+  }
+  f.text({x + w - 360, 19, 180, 31}, s.configPath.empty() ? "Match · System" : "Match · Custom", 13,
          s.configPath.empty() ? dim : warning, false, true);
-  Rect primary{x + w - 119, 17, 119, control};
+  Rect primary{x + w - 172, 17, 172, control};
   f.box(primary, accent, radius, true);
-  f.text(primary, "Copy results", 13, panel, true, true);
+  f.text(primary, "Copy visible results", 13, panel, true, true);
   f.hit(primary, [](State& v) { v.copy = "@report"; }, "Copy visible results");
   Rect body{x, 129, w, height - 176};
   try
@@ -529,26 +666,7 @@ Frame Workspace::build(State state, int width, int height)
       choices(f, {x, 70, w, height - 125});
     else
     {
-      f.field({x, 65, w - 354, 48}, "text", "Enter or paste test text", true);
-      f.btn({x + w - 342, 70, 90, 36}, "Samples",
-            [](State& v)
-            {
-              v.choice = "sample";
-              v["choice"] = "";
-              v.first["choice"] = 0;
-            });
-      f.field({x + w - 240, 70, 60, 36}, "size", "Size");
-      f.text({x + w - 174, 70, 25, 36}, "px", 14, dim);
-      f.field({x + w - 145, 70, 105, 36}, "lang", "Language");
-      f.btn(
-          {x + w - 37, 70, 37, 36}, "⌄",
-          [](State& v)
-          {
-            v.choice = "language";
-            v["choice"] = "";
-            v.first["choice"] = 0;
-          },
-          false, "Choose language");
+      sharedInputs(f, body);
       switch (s.page)
       {
       case Settings:
@@ -577,10 +695,13 @@ Frame Workspace::build(State state, int width, int height)
   }
   f.box({0, height - 32, width, 32}, panel);
   f.box({0, height - 32, width, 1}, line);
+  bool hasLanguage =
+      std::any_of(f.fields.begin(), f.fields.end(), [](auto& field) { return field.key == "lang"; });
   f.text({18, height - 32, width - 340, 32},
-         s.notice.empty() ? to_string(catalog.fonts.size()) + " faces    /    " + chosen.title() + "    /    " +
-                                (s["lang"].empty() ? "System language" : s["lang"])
-                          : s.notice,
+         s.notice.empty()
+             ? to_string(catalog.fonts.size()) + " faces    /    " + chosen.title() +
+                   (hasLanguage ? "    /    " + (s["lang"].empty() ? "System language" : s["lang"]) : "")
+             : s.notice,
          13, s.notice.empty() ? dim : warning);
   f.text({width - 310, height - 32, 302, 32}, "Ctrl+1–6   Navigate      •      Right-click   Copy", 12, faint);
   profile::stats.entries = gridTiles.count() + samples.count() + emojiTiles.count();

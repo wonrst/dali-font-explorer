@@ -90,17 +90,19 @@ int main()
   auto scroll = [&](Page p, int tab, string key, int n = 100)
   {
     s.go(p, tab);
+    if (key == "clusters")
+      s.stringSection = Runs;
     draw(0, key);
     measure(key, n, [&](int i) { return draw(i + 1, key); });
   };
   scroll(Fonts, 0, "fonts");
-  scroll(Fonts, 2, "glyphs");
+  scroll(Fonts, GlyphsTab, "glyphs");
   scroll(Unicode, 1, "characters");
   s["emoji"] = "face";
-  scroll(Unicode, 3, "emoji");
+  scroll(Unicode, EmojiTab, "emoji");
   scroll(Fallback, 0, "candidates");
   s["text"] = string(10000, 'a');
-  scroll(Unicode, 2, "clusters", 35);
+  scroll(Unicode, StringTab, "clusters", 35);
   scroll(Shaping, 0, "output", 35);
   scalability();
 }

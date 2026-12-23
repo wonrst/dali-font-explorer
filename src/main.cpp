@@ -332,7 +332,8 @@ void main(){
       p.renderer.SetTextures(textures);
     }
     size_t bytes = img.data.size() * sizeof(Rgba);
-    if (!newSize && previous && !std::memcmp(previous->data.data(), img.data.data(), bytes))
+    if (!newSize && previous &&
+        (previous == &img || !std::memcmp(previous->data.data(), img.data.data(), bytes)))
       return;
     uploaded += bytes;
     auto then = Clock::now();
@@ -501,6 +502,8 @@ void main(){
       r.texture.Reset();
     }
     i = 0;
+    size_t textUpdates = 0;
+    auto labelStart = Clock::now();
     for (auto& spec : frame.labels)
     {
       if (!spec.specimen)
@@ -603,10 +606,14 @@ void main(){
           l.SetMultiLine(multiple);
       }
       if (view != l.GetText().CStr())
+      {
+        ++textUpdates;
         l.SetText(view.c_str());
+      }
     }
     while (i < old.labels.size())
       texts[i++].SetVisible(false);
+    double labelMs = profile::ms(labelStart);
     for (auto& [k, v] : editors)
       if (std::none_of(frame.fields.begin(), frame.fields.end(), [&](auto& a) { return a.key == k; }))
       {
@@ -656,6 +663,10 @@ void main(){
                 << " uploadBytes=" << uploaded << " newTextures=" << allocations
                 << " textureBytes=" << textureBytes << " tiles=" << m.entries << " tileBytes=" << m.bytes
                 << " hits=" << m.hits << " misses=" << m.misses << " evictions=" << m.evictions
+                << " labels=" << labelMs << " setText=" << textUpdates << " tileLookup=" << m.tileLookup
+                << " compose=" << m.compose << " emojiSearch=" << m.emojiSearch << " hbCalls=" << m.hbCalls
+                << " loads=" << m.loads << " scales=" << m.scales << " rowReuse=" << m.rowReuse
+                << " fallbackLabels=" << m.fallbackLabels << " colorTiles=" << m.colorTiles
                 << " matchHits=" << m.matchHits << " pending=" << int(moreScroll) << "\n";
       pendingCounts = true;
       if (std::getenv("EXPLORER_RENDER_CALLBACK"))
@@ -884,12 +895,7 @@ void main(){
   void copy(string t)
   {
     if (t == "@report")
-    {
-      t = state["text"] + "\n" + state.fontId + "\n";
-      for (auto& a : frame.labels)
-        if (a.r.x >= 180 && a.r.y >= 125)
-          t += a.value + "\n";
-    }
+      t = frame.report();
     auto clipboard = Clipboard::Get();
     if (t.find('\0') != string::npos)
       state.notice = "Text contains NUL. Copy an escaped format in Builder";
@@ -999,6 +1005,7 @@ void main(){
       fm.ClearFocus(win);
       state.choice.clear();
       state.details.clear();
+      state.notice.clear();
       state.page = Page(k[0] - '1');
       schedule();
       return true;
@@ -1018,13 +1025,19 @@ void main(){
           }
           i %= frame.fields.size();
         }
-        else if (k == "f")
-          for (size_t j = 0; j < frame.fields.size(); ++j)
-            if (frame.fields[j].r.y >= 125)
-            {
-              i = j;
-              break;
-            }
+        else
+        {
+          const auto matches = [&](const Field& field)
+          {
+            if (k == "l")
+              return field.key == "text";
+            return field.key != "text" && field.key != "size" && field.key != "lang";
+          };
+          auto it = std::find_if(frame.fields.begin(), frame.fields.end(), matches);
+          if (it == frame.fields.end())
+            return true;
+          i = it - frame.fields.begin();
+        }
         auto view = editors[frame.fields[i].key];
         fm.RequestFocus(view);
         if (ctrl)
@@ -1110,6 +1123,10 @@ void main(){
     overlay.Add(highlight);
     labels = layer();
     inputs = layer();
+    // Unconsumed cursor keys reach FocusManager at selection boundaries.
+    // Tab is handled explicitly. Keep directional navigation in the editor.
+    inputs.SetFocusNavigationCallback(FocusNavigationCallback::New(
+        +[](View, FocusNavigationContext, FocusNavigationResult& result) { result.Stay(); }));
     // The window signal delivers press and release only. Motion comes from the root actor.
     root.TouchEventSignal().Connect(this, &App::dragScroll);
     root.HoverEventSignal().Connect(this, &App::moved);

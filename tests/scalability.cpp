@@ -50,7 +50,7 @@ void run()
   filter.weight = 80;
   for (auto i : w.catalog.find(filter))
     check(w.catalog.fonts[i].weight == 80 || w.catalog.fonts[i].variable, "weight");
-  s.go(Fonts, 2);
+  s.go(Fonts, GlyphsTab);
   auto a = build();
   check(!w.cells.empty() && w.info.empty(), "lazy cmap");
   auto original = a.images.at(1).second->data;
@@ -99,10 +99,10 @@ void run()
     check(w.active.get() == analysisFace && w.active->pixels() == originalPpem, "logical size");
     if (zoom == 100)
       check(raw->data == first.images.back().second->data, "unscaled preview unchanged");
-    s.go(Fonts, 2);
+    s.go(Fonts, GlyphsTab);
   }
   s.zoom = 100;
-  s.go(Fonts, 1);
+  s.go(Fonts, DetailsTab);
   build();
   check(!w.info.empty(), "details");
   ++s.refresh;
@@ -119,9 +119,23 @@ void run()
   check(
       std::any_of(unicode.labels.begin(), unicode.labels.end(), [](auto& a) { return a.value == "U+10FFFF"; }),
       "last scalar");
-  s.go(Unicode, 3);
+  s.go(Unicode, EmojiTab);
   s.toggles.insert("emojiTiles");
   auto emoji = build();
+  check(std::set<string>(w.emoji.begin(), w.emoji.end()).size() == w.emoji.size(),
+        "exact sequence deduplication");
+  check(w.emoji[0] != w.emoji[1] && w.emoji[1] != w.emoji[2], "presentation selectors");
+  s.first["emojiGrid"] = 1;
+  auto moved = build();
+  size_t reused = 0;
+  for (size_t i = 0; i < emoji.images.size(); ++i)
+    reused += emoji.images[i].second == moved.images.at(i).second;
+  check(reused + 1 == emoji.images.size(), "only the entering emoji row changes");
+  s.first["emojiGrid"] = 0;
+  auto returned = build();
+  for (size_t i = 0; i < emoji.images.size(); ++i)
+    check(emoji.images[i].second->data == returned.images.at(i).second->data, "round trip pixels");
+  check(w.emojiTiles.memory() <= 2 * 1024 * 1024, "emoji thumbnail budget");
   s.first["emojiGrid"] = 999999;
   check(build().labels.size() <= emoji.labels.size() + 1, "emoji grid");
   s.go(Shaping);
@@ -173,6 +187,13 @@ void run()
     auto result = match(w.custom.get(), Request{});
     check(result.stages[1][0].second.find(family) != string::npos, "changed XML");
   }
+  s.langRow = 4;
+  s.first["order"] = 7;
+  s.first["languageRows"] = 1;
+  s.go(Configuration, 3);
+  build();
+  check(s.langRow == 4 && s.first["order"] == 7 && s.first["languageRows"] == 1,
+        "language row and scroll isolation");
   unlink(path);
   Tiles tiles(1800);
   for (unsigned i = 0; i < 200; ++i)

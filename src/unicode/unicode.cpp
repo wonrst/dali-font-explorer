@@ -189,7 +189,7 @@ string sequence(const string& text)
   }
   return seq;
 }
-Analysis analyze(const string& t)
+Analysis analyze(const string& t, bool runs)
 {
   Analysis out;
   out.points = decode(t);
@@ -206,6 +206,8 @@ Analysis analyze(const string& t)
     if (i)
       out.sequence += " ";
     out.sequence += code(c);
+    if (!runs)
+      continue;
     auto current = script(c);
     if (last != current)
     {
@@ -215,7 +217,8 @@ Analysis analyze(const string& t)
       start = i;
     }
   }
-  out.scripts.emplace_back(range(start, out.points.size()), last);
+  if (runs)
+    out.scripts.emplace_back(range(start, out.points.size()), last);
   UErrorCode e = U_ZERO_ERROR;
   std::unique_ptr<UBreakIterator, decltype(&ubrk_close)> it(
       ubrk_open(UBRK_CHARACTER, "root", u.getBuffer(), u.length(), &e), ubrk_close);
@@ -223,6 +226,8 @@ Analysis analyze(const string& t)
   int a = ubrk_first(it.get());
   for (int b = ubrk_next(it.get()); b != UBRK_DONE; a = b, b = ubrk_next(it.get()))
     out.clusters.push_back(asUtf8(u.tempSubStringBetween(a, b)));
+  if (!runs)
+    return out;
   std::unique_ptr<UBiDi, decltype(&ubidi_close)> bd(ubidi_open(), ubidi_close);
   if (!bd)
     throw std::bad_alloc();

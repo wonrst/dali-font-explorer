@@ -16,7 +16,7 @@ int main()
   {
     Workspace ws;
     State s;
-    const int tabs[] = {4, 5, 6, 2, 3, 1};
+    const int tabs[] = {3, 4, 4, 2, 4, 1};
     for (int width : {1100, 1380})
     {
       int height = width == 1100 ? 740 : 870;
@@ -43,6 +43,23 @@ int main()
           s = f.s;
         }
     }
+    // Minimum layout with optional controls and one-step restore visible.
+    s.toggles.insert({"shapeOptions", "matchOptions", "advancedFilters"});
+    string originalText("A\0B", 3);
+    s["text"] = originalText;
+    s.replaceText("replaced");
+    auto fields = [](const Frame& f, string key)
+    { return std::any_of(f.fields.begin(), f.fields.end(), [&](auto& v) { return v.key == key; }); };
+    for (auto page : {Fonts, Fallback, Shaping, Unicode, Configuration})
+    {
+      s.go(page, page == Shaping ? 1 : page == Configuration ? 3 : 0);
+      auto frame = ws.build(s, 1100, 740);
+      require(frame.s.notice.empty(), "expanded layout " + frame.s.notice);
+      for (auto& field : frame.fields)
+        require(field.r.w > 0 && field.r.x + field.r.w <= 1100 && field.r.y + field.r.h <= 740,
+                "advanced input bounds");
+      require(fields(frame, "text") && fields(frame, "size") == (page != Unicode), "shared inputs");
+    }
     s.go(Unicode, 1);
     s["char"] = "U+1F600";
     auto f = ws.build(s, 1380, 870);
@@ -54,13 +71,55 @@ int main()
       require(it != f.hits.end(), "Missing " + button);
       it->action(s);
     };
+    require(!fields(f, "text") && !fields(f, "size") && !fields(f, "lang"), "browser inputs");
+    s.go(Unicode, BuilderTab);
+    auto builder = ws.build(s, 1380, 870);
+    follow(builder, s, "Restore the previous test text");
+    require(s["text"] == originalText && !s.previousText, "restore NUL");
+    s["text"] = "office";
+    const auto original = s["text"];
+    s.toggles.insert("byId");
+    s["glyphBlock"] = "Hangul";
     follow(f, s, "Supporting fonts  →");
-    require(s.page == Fonts && s["contains"] == "U+1F600" && s["text"] == "😀", "handoff");
+    require(s.page == Fonts && s["contains"] == "U+1F600" && s["text"] == original && !s.on("byId") &&
+                s["glyphBlock"].empty(),
+            "handoff");
+    f = ws.build(s, 1380, 870);
+    s = f.s;
+    require(!s.supportError.empty() || (s.glyphCp == 0x1f600 && s.gid > 0), "cmap handoff");
+    require(f.report().find("Copy visible results") == string::npos, "skip controls");
+    require(!fields(f, "text") && fields(f, "size"), "glyph inputs");
     s.go(Fallback);
     f = ws.build(s, 1380, 870);
     s = f.s;
     follow(f, s, "Open best  →");
     require(s.page == Fonts && s.fontId == ws.matched.best.id(), "best face");
+    s.go(Fonts);
+    s["fg"] = "invalid";
+    auto invalid = ws.build(s, 1380, 870);
+    require(!invalid.s.notice.empty(), "preview color validation");
+    s = invalid.s;
+    s["path"] = "/nonexistent";
+    follow(invalid, s, "Shape  →");
+    auto result = ws.build(s, 1380, 870);
+    require(!s.pinned() && result.s.notice.empty() && !result.images.empty(),
+            "explicit Shape target and color isolation");
+    s.go(Shaping, 1);
+    s["lang"] = "en";
+    s["features"] = "liga=0";
+    s["direction"] = "ltr";
+    auto comparison = ws.build(s, 1380, 870);
+    follow(comparison, s, "Copy A to B");
+    comparison = ws.build(s, 1380, 870);
+    require(s["features"] == s["featuresB"] && s["lang"] == s["langB"] && comparison.images.size() == 2 &&
+                comparison.images[0].second->data == comparison.images[1].second->data,
+            "copy A to B");
+    s["axes"] = "wght=550";
+    follow(comparison, s, "Use the currently selected face even after changing fonts");
+    require(s.pinned() && s["pinAxes"] == "wght=550", "pin axes");
+    follow(comparison, s, "Reset options");
+    require(s["axes"] == "wght=550" && !s.pinned(), "reset isolation");
+    s["axes"].clear();
     s.go(Shaping);
     s["path"] = "/nonexistent";
     require(!ws.build(s, 1380, 870).s.notice.empty(), "missing face");
@@ -73,8 +132,14 @@ int main()
     s.go(Unicode);
     s["text"] = string(50000, 'a');
     auto longFrame = ws.build(s, 1380, 870);
-    require(ws.analysis.clusters.size() == 50000 && longFrame.labels.size() < 300, "long string");
+    require(ws.analysis.clusters.size() == 50000 && longFrame.labels.size() < 300 && ws.analysis.bidi.empty(),
+            "long string");
+    s.stringSection = Runs;
+    ws.build(s, 1380, 870);
+    require(!ws.analysis.bidi.empty(), "deferred bidi");
+    s.stringSection = Normalization;
+    require(ws.build(s, 1100, 740).s.notice.empty(), "normalization");
   }
   FcFini();
-  std::cout << "42 page layouts and transitions passed\n";
+  std::cout << "Page layouts and transitions passed\n";
 }

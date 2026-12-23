@@ -23,6 +23,25 @@ enum Page
   Configuration,
   Settings
 };
+enum FontTab
+{
+  PreviewTab,
+  GlyphsTab,
+  DetailsTab
+};
+enum UnicodeTab
+{
+  StringTab,
+  CharactersTab,
+  EmojiTab,
+  BuilderTab
+};
+enum StringSection
+{
+  CodePoints,
+  Runs,
+  Normalization
+};
 struct State
 {
   Page page = Fonts;
@@ -42,6 +61,16 @@ struct State
   std::set<string> toggles{"trim", "baseline", "grid", "outline", "visible"};
   std::map<string, int> first;
   string fontId, configPath, file, notice, copy, choice, details;
+  std::shared_ptr<const string> previousText;
+  unsigned foreground = 0x202b41, background = 0xffffff;
+  void replaceText(const string&);
+  bool pinned(const string& side = {})
+  {
+    return !(*this)["path" + side].empty() || !(*this)["index" + side].empty();
+  }
+  int supporting = -1;
+  string supportError;
+  StringSection stringSection = CodePoints;
   int emojiIndex = 0;
   int cp = 0x41, glyphCp = -1, gid = -1, point = 0, zoom = 100, candidate = 0, langRow = 1;
   bool on(const string& key) const { return toggles.count(key); }
@@ -52,7 +81,10 @@ struct State
   void go(Page p, int t = 0)
   {
     page = p;
+    notice.clear();
     tab[p] = t;
+    if (p == Unicode && t == StringTab)
+      stringSection = CodePoints;
     choice.clear();
   }
 };
@@ -84,6 +116,7 @@ struct LabelSpec
   bool specimen = false;
   string family, language, axes;
   int weight = 80, width = 100, slant = 0;
+  bool action = false;
 };
 struct Field
 {
@@ -125,6 +158,8 @@ struct Frame
   std::vector<std::pair<Rect, std::shared_ptr<const Image>>> images;
   std::vector<Hit> hits;
   std::vector<Scroll> scrolls;
+  string report() const;
+  string conditions;
   double elapsed = 0;
   void box(Rect r, unsigned color = panel, int radius = 0, bool gradient = false)
   {
@@ -142,7 +177,12 @@ struct Frame
   void row(Rect r, int pos, const string& title, const string& value, int titleWidth, bool expand = true);
   void rows(Rect r, const string& key, const Rows&, int titleWidth = 115);
   void inspect(Rect r, const string& title, const string& value);
-  void image(Rect r, Image img) { images.emplace_back(r, std::make_shared<const Image>(std::move(img))); }
+  void image(Rect r, Image img)
+  {
+    if (img.status != RasterStatus::Ready)
+      text({r.x + 2, r.y, r.w - 4, 20}, img.issue(), 12, warning, true);
+    images.emplace_back(r, std::make_shared<const Image>(std::move(img)));
+  }
   void preview(Rect r, const string& family, int weight, int width, int slant, const Paint& paint);
   int size();
   Paint paint();
@@ -156,7 +196,8 @@ struct Workspace
   Typography type = theme::resolve(catalog);
   unsigned generation = 0, configurationVersion = 0;
   std::map<string, Font> extra;
-  std::vector<int> families, counts;
+  std::vector<int> families, counts, matchingFaces;
+  void support(State&, const Font&);
   size_t matchCount = 0;
   string filterKey;
   Tiles gridTiles{4 * 1024 * 1024}, samples{1024 * 1024};
@@ -191,11 +232,23 @@ struct Workspace
   icu::UnicodeSet unicodeResults;
   string unicodeKey;
   std::vector<string> emoji;
+  size_t examples = 0;
+  std::set<string> rgiExamples;
   string emojiKey;
-  bool emojiReady = false;
+  bool emojiReady = false, noEmojiFace = false;
   std::vector<int> emojiHits;
   Tiles emojiTiles{2 * 1024 * 1024};
+  // A row references only pixels still owned by a visible frame. The tile LRU
+  // remains independent of the current viewport.
+  struct EmojiRow
+  {
+    int first = -1, selected = -1, width = 0;
+    std::weak_ptr<const Image> pixels;
+  };
+  std::vector<EmojiRow> emojiRows;
+  std::vector<int> emojiGlyphs;
   std::unique_ptr<Face> emojiFace;
+  int emojiGlyph(int index);
   string emojiFamily, emojiFaceId;
   void emojiGrid(Frame&, Rect);
   Analysis analysis;
