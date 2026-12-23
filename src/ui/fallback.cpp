@@ -137,7 +137,8 @@ void Workspace::fallback(Frame& f, Rect r)
   if (key != matchKey)
   {
     matched = match(current(s), req);
-    matchKey = key;
+    matchKey = std::move(key);
+    candidate = {};
     s.candidate = 0;
     s.first["candidates"] = 0;
   }
@@ -252,30 +253,41 @@ void Workspace::fallback(Frame& f, Rect r)
   w -= left + 16;
   f.text({x, y, w - 133, 34}, a.title(), 16, fg, true);
   f.btn({x + w - 125, y, 125, 34}, "Open face  →", open(a));
-  Rows rows = {{"Rank", to_string(s.candidate + 1)},
-               {"File", a.file},
-               {"Index", to_string(a.index)},
-               {"Languages", a.languages()},
-               {"Color", a.color ? "Yes" : "No"}};
-  string missing;
-  for (auto p : points)
-    if (!a.supports(p.cp))
-      missing += code(p.cp) + " ";
-  rows.emplace_back("Uncovered", missing.empty() ? "None" : missing);
-  Face ft(a, req.pixels);
-  Params params{};
-  params.language = req.language;
-  auto result = ft.preview(req.text, params);
-  rows.emplace_back("HB glyphs",
-                    to_string(result.glyphs.size()) + "   /   " + to_string(result.missing) + " missing");
-  string ids;
-  for (auto g : result.glyphs)
-    ids += to_string(g.id) + " ";
-  rows.emplace_back("Glyph IDs", ids);
-  rows.emplace_back("HB language", ft.shape("", params).language);
-  f.image({x, y + 48, w, 73}, render(ft, result, w, 73, {}));
-  f.text({x, y + 123, w, 25}, "Candidate only   /   HarfBuzz  •  " + to_string(ft.pixels()) + " px", 13, dim);
-  f.rows({x, y + 156, w, h - 156}, "candidate", rows, 105);
+  auto raw = candidate.preview.lock();
+  auto file = fileIdentity(a);
+  if (!raw || raw->w != w || candidate.rank != s.candidate || candidate.file != file ||
+      candidate.text != req.text)
+  {
+    Rows rows = {{"Rank", to_string(s.candidate + 1)},
+                 {"File", a.file},
+                 {"Index", to_string(a.index)},
+                 {"Languages", a.languages()},
+                 {"Color", a.color ? "Yes" : "No"}};
+    string missing;
+    for (auto p : points)
+      if (!a.supports(p.cp))
+        missing += code(p.cp) + " ";
+    rows.emplace_back("Uncovered", missing.empty() ? "None" : missing);
+    Face ft(a, req.pixels);
+    Params params{};
+    params.language = req.language;
+    auto result = ft.preview(req.text, params);
+    rows.emplace_back("HB glyphs",
+                      to_string(result.glyphs.size()) + "   /   " + to_string(result.missing) + " missing");
+    string ids;
+    for (auto g : result.glyphs)
+      ids += to_string(g.id) + " ";
+    rows.emplace_back("Glyph IDs", ids);
+    rows.emplace_back("HB language", ft.shape("", params).language);
+    raw = std::make_shared<const Image>(render(ft, result, w, 73, {}));
+    candidate = {s.candidate, ft.pixels(), std::move(file), std::move(req.text), std::move(rows), raw};
+  }
+  f.image({x, y + 48, w, 73}, raw);
+  f.text({x, y + 123, w, 25}, "Candidate only   /   HarfBuzz  •  " + to_string(candidate.pixels) + " px", 13,
+         dim);
+  f.rows({x, y + 156, w, h - 156}, "candidate", candidate.rows, 105);
+  if (raw->retryable())
+    candidate = {};
 }
 void Workspace::config(Frame& f, Rect r)
 {

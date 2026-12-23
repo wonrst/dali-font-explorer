@@ -3,7 +3,6 @@
 
 #include "workspace.h"
 #include <algorithm>
-#include <stdexcept>
 namespace explorer
 {
 namespace
@@ -110,7 +109,22 @@ string glyphText(const Glyph& g)
   return "#" + to_string(g.id) + "   cl " + to_string(g.cluster) + "   adv (" + pairPx(g.ax, g.ay) +
          ")   offset (" + pairPx(g.dx, g.dy) + ")";
 }
-void output(Frame& f, Rect r, const Face& face, const Workspace::Shaped& cached, Tiles& tiles)
+// The current run already identifies face, axes, size, text and shaping options.
+// Only reuse its pixels while a frame still owns them.
+std::shared_ptr<const Image> runImage(Workspace::Shaped& run, const Face& face, Rect r, const Paint& p)
+{
+  auto image = run.preview.lock();
+  auto paint = std::make_tuple(p.bg, p.fg, p.baseline, p.metrics);
+  if (!image || image->w != r.w || image->h != r.h || run.paint != paint || image->retryable())
+  {
+    image = std::make_shared<const Image>(render(face, run.result, r.w, r.h, p));
+    run.preview = image;
+    run.paint = paint;
+  }
+  return image;
+}
+
+void output(Frame& f, Rect r, const Face& face, Workspace::Shaped& cached, Tiles& tiles)
 {
   auto& s = f.s;
   const auto& a = cached.result;
@@ -118,7 +132,8 @@ void output(Frame& f, Rect r, const Face& face, const Workspace::Shaped& cached,
   f.text({x, y, w, 29}, summary(a, face.pixels()), 14, a.missing ? warning : accent, true);
   y += 35;
   int ph = std::clamp(r.h / 5, 60, 110);
-  f.image({x, y, w, ph}, render(face, a, w, ph, f.paint()));
+  Rect preview{x, y, w, ph};
+  f.image(preview, runImage(cached, face, preview, f.paint()));
   y += ph + 10;
   const auto& seq = cached.sequence;
   f.text({x, y, w, 29}, seq, 13, blue);
@@ -180,20 +195,22 @@ void output(Frame& f, Rect r, const Face& face, const Workspace::Shaped& cached,
                !g.id ? warning : (j == 2 || j == 3 ? accent : fg));
       xx += widths[j];
     }
+    auto codes = sequence(input);
     f.hit(
         {x, pos, w - 12, 47},
-        [info = glyphText(g) + "\n" + sequence(input) + "\n" + flatten(face.glyphDetails(g.id))](State& v)
+        [info = glyphText(g) + "\n" + codes + "\n" + flatten(face.glyphDetails(g.id))](State& v)
         {
           v.details = info;
           v.first["detail"] = 0;
         },
-        sequence(input) + "   •   Glyph metrics");
+        codes + "   •   Glyph metrics");
   }
   if (strip)
     f.image({x + 1, y + 36, strip->w, strip->h}, std::move(*strip));
 }
-void compareShapes(Frame& f, Rect r, const Face& fa, const Shape& a, const Face& fb, const Shape& b)
+void compareShapes(Frame& f, Rect r, const Face& fa, Workspace::Shaped& run, const Face& fb, const Shape& b)
 {
+  const auto& a = run.result;
   int x = r.x, y = r.y, w = r.w, col = (w - 16) / 2;
   int ph = std::clamp(r.h / 4, 55, 107);
   for (int i = 0; i < 2; ++i)
@@ -207,7 +224,11 @@ void compareShapes(Frame& f, Rect r, const Face& fa, const Shape& a, const Face&
                    ") px    /    " + to_string(shape.missing) + " missing";
     f.text({left, y, col, 30}, compact, 13, i ? blue : accent, true);
     f.inspect({left, y, col, 30}, "Conditions", info);
-    f.image({left, y + 35, col, ph}, render(face, shape, col, ph, f.paint()));
+    Rect preview{left, y + 35, col, ph};
+    if (&shape == &a)
+      f.image(preview, runImage(run, fa, preview, f.paint()));
+    else
+      f.image(preview, render(face, shape, col, ph, f.paint()));
   }
   y += ph + 45;
   f.text({x, y, w, 28},
@@ -334,16 +355,19 @@ void Workspace::shaping(Frame& f, Rect r, const Font& font)
     b.language = s["langB"];
     b.direction = s["directionB"];
     auto other = resolve(s, font, "B");
-    Face fb(other, b.pixels, b.axes);
+    std::optional<Face> separate;
+    if (!source.sameFace(other) || p.axes != b.axes)
+      separate.emplace(other, b.pixels, b.axes);
+    auto& fb = separate ? *separate : fa;
     int col = (w - 16) / 2;
     target(f, {x, y, col, 26}, source, fa, "A", "");
     target(f, {x + col + 16, y, col, 26}, other, fb, "B", "B");
     y += 50;
     Rect area{x, y, w, r.y + r.h - y};
-    if (source.sameFace(other) && p.axes == b.axes && key == b.shapeKey())
-      compareShapes(f, area, fa, a, fb, a);
+    if (!separate && key == b.shapeKey())
+      compareShapes(f, area, fa, shaped, fb, a);
     else
-      compareShapes(f, area, fa, a, fb, fb.shape(s["text"], b));
+      compareShapes(f, area, fa, shaped, fb, fb.shape(s["text"], b));
   }
   else
   {

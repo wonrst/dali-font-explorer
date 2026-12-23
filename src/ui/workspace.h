@@ -203,12 +203,13 @@ struct Frame
   void row(Rect r, int pos, const string& title, const string& value, int titleWidth, bool expand = true);
   void rows(Rect r, const string& key, const Rows&, int titleWidth = 115);
   void inspect(Rect r, const string& title, const string& value);
-  void image(Rect r, Image img)
+  void image(Rect r, std::shared_ptr<const Image> img)
   {
-    if (img.status != RasterStatus::Ready)
-      text({r.x + 2, r.y, r.w - 4, 20}, img.issue(), 12, warning, true);
-    images.emplace_back(r, std::make_shared<const Image>(std::move(img)));
+    if (img->status != RasterStatus::Ready)
+      text({r.x + 2, r.y, r.w - 4, 20}, img->issue(), 12, warning, true);
+    images.emplace_back(r, std::move(img));
   }
+  void image(Rect r, Image img) { image(r, std::make_shared<const Image>(std::move(img))); }
   void preview(Rect r, const string& family, int weight, int width, int slant, const Paint& paint);
   int size();
   Paint paint();
@@ -298,8 +299,11 @@ struct Workspace
     string key, text, sequence;
     Shape result;
     std::vector<unsigned> boundaries;
+    std::weak_ptr<const Image> preview;
+    std::tuple<unsigned, unsigned, bool, bool> paint;
   } shaped;
   void refresh(State& s);
+  void clearFace();
   std::unique_ptr<Face> active;
   std::vector<Cell> cells;
   Rows info;
@@ -342,6 +346,14 @@ struct Workspace
   string analyzedText;
   string matchKey;
   Match matched;
+  // Candidate details are valid only for the current match and visible preview.
+  struct Candidate
+  {
+    int rank = -1, pixels = 0;
+    string file, text;
+    Rows rows;
+    std::weak_ptr<const Image> preview;
+  } candidate;
   struct Comparison
   {
     Match match;

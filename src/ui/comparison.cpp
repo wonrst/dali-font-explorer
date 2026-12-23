@@ -3,7 +3,7 @@
 
 #include "matching.h"
 #include <algorithm>
-#include <stdexcept>
+#include <exception>
 
 namespace explorer
 {

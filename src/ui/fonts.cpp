@@ -3,6 +3,7 @@
 
 #include "workspace.h"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <stdexcept>
 #include <unicode/uchar.h>
@@ -175,7 +176,8 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
     f.text({b.x + b.w - 31, b.y, 30, b.h}, to_string(counts[i]), small, dim, false, true);
     // Render the first matching face directly. Pick a covered letter for non-Latin fonts.
     auto bg = current ? selected : panel;
-    auto sample = samples.get({a.id(), 0, 54, b.h, bg},
+    auto id = a.id();
+    auto sample = samples.get({id, 0, 54, b.h, bg},
                               [&]
                               {
                                 try
@@ -213,7 +215,7 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
                 strip->data.begin() + (i - start) * rowHeight * strip->w);
     f.hit(
         b,
-        [id = a.id()](State& v)
+        [id = std::move(id)](State& v)
         {
           v.chooseFont(id);
           if (!v["contains"].empty())
@@ -242,7 +244,7 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
   const bool filteredList = matchCount != catalog.fonts.size();
   auto matchesStyle = [&](auto it)
   { return std::binary_search(matchingFaces.begin(), matchingFaces.end(), int(it - catalog.fonts.begin())); };
-  auto currentStyle = std::find_if(firstStyle, lastStyle, [&](const Font& a) { return a.id() == font.id(); });
+  auto currentStyle = std::find_if(firstStyle, lastStyle, [&](const Font& a) { return a.sameFace(font); });
   const bool outside = filteredList && (currentStyle == lastStyle || !matchesStyle(currentStyle));
   int fixed = filteredList ? 350 : 184;
   f.text({x, y, w - fixed, 36}, font.family, familyTitle, fg);
@@ -265,6 +267,7 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
     int cw = (w - 78) / per;
     Rect styleRect{x + (styleCount > per ? 40 : 0) + (i - offset) * cw, y, cw - 5, 30};
 
+    bool current = a.sameFace(font);
     string title = a.style.empty() ? (a.slant ? "Var. italic" : "Variable") : a.style;
     if (filteredList && matchesStyle(firstStyle + i))
       title = "✓ " + title;
@@ -275,8 +278,8 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
           v.chooseFont(id);
           v.first["styles"] = offset;
         },
-        a.id() == font.id(), a.id());
-    if (a.id() == font.id())
+        current, a.id());
+    if (current)
       f.box({styleRect.x + 10, y + 27, styleRect.w - 20, 2}, accent);
   }
   y += 36;
@@ -300,7 +303,7 @@ void Workspace::fonts(Frame& f, Rect r, const Font& font)
       auto& a = *linked[i];
       f.btn(
           {x, y + 41 + (i - start) * 38, w - 12, 34}, "#" + to_string(a.index) + "    " + a.title(),
-          [id = a.id()](State& v) { v.chooseFont(id); }, a.id() == font.id());
+          [id = a.id()](State& v) { v.chooseFont(id); }, a.sameFace(font));
     }
     return;
   }
@@ -440,7 +443,8 @@ void Workspace::glyphs(Frame& f, Rect r, const Font&, Face& face)
   bool byId = s.on("byId");
   f.conditions += byId ? "Glyph ID mode\n" : "Character mode\n";
   auto q = fold(s["glyph"]), b = fold(s["glyphBlock"]);
-  int cp = parseCode(s["glyph"]);
+  const bool all = !byId && q.empty() && b.empty();
+  const auto& matches = all ? cells : filtered;
   auto key = (byId ? "id" : "cp") + s["glyph"] + '\0' + b;
   if (key != searchKey)
   {
@@ -448,35 +452,51 @@ void Workspace::glyphs(Frame& f, Rect r, const Font&, Face& face)
     filtered.clear();
     if (byId)
     {
-      for (int i = 0; i < face.get()->num_glyphs; ++i)
-        if (q.empty() || q == to_string(i))
-          filtered.push_back({-1, unsigned(i)});
-    }
-    else
-      for (auto c : cells)
+      auto count = face.get()->num_glyphs;
+      if (q.empty())
       {
-        if (!(c.cp & 1023))
+        filtered.reserve(count);
+        for (unsigned i = 0; i < count; ++i)
+          filtered.push_back({-1, i});
+      }
+      else
+      {
+        validateUtf8(s["glyph"]);
+        unsigned id;
+        auto result = std::from_chars(q.data(), q.data() + q.size(), id);
+        if (result.ec == std::errc() && id < count && q == to_string(id))
+          filtered.push_back({-1, id});
+      }
+    }
+    else if (!all)
+    {
+      int cp = parseCode(s["glyph"]);
+      for (size_t i = 0; i < cells.size(); ++i)
+      {
+        if (!(i % 1024))
           profile::checkpoint();
+        auto c = cells[i];
         if ((q.empty() || c.cp == cp || (cp < 0 && matchesName(c.cp, q))) &&
             (b.empty() || fold(block(c.cp)).find(b) != string::npos))
           filtered.push_back(c);
       }
+    }
     searchKey = key;
     if ((!q.empty() || !b.empty()) ||
-        std::none_of(filtered.begin(), filtered.end(), [&](auto c) { return int(c.gid) == s.gid; }))
+        std::none_of(matches.begin(), matches.end(), [&](auto c) { return int(c.gid) == s.gid; }))
       s.gid = -1;
   }
   y += 42;
   int grid = w * 55 / 100;
   f.text({x, y, grid, 25},
-         to_string(filtered.size()) +
-             (byId ? (filtered.size() == 1 ? " glyph" : " glyphs")
-                   : (filtered.size() == 1 ? " character" : " characters")) +
+         to_string(matches.size()) +
+             (byId ? (matches.size() == 1 ? " glyph" : " glyphs")
+                   : (matches.size() == 1 ? " character" : " characters")) +
              "   /   " + to_string(cells.size()) + " mapped",
          13, dim);
-  if (s.gid < 0 && !filtered.empty())
+  if (s.gid < 0 && !matches.empty())
   {
-    auto initial = filtered.size() > 1 && filtered.front().cp == 32 ? filtered[1] : filtered.front();
+    auto initial = matches.size() > 1 && matches.front().cp == 32 ? matches[1] : matches.front();
     s.gid = initial.gid;
     s.glyphCp = initial.cp;
   }
@@ -504,7 +524,7 @@ void Workspace::glyphs(Frame& f, Rect r, const Font&, Face& face)
     if (!issue.empty())
       f.text({area.x, area.y, area.w, 23}, issue, 13, warning, true, true);
   };
-  if (s.on("enlarge") && !filtered.empty() && s.gid >= 0)
+  if (s.on("enlarge") && !matches.empty() && s.gid >= 0)
   {
     f.btn({x + w - 133, y, 133, 29}, "Back to grid", [](State& v) { v.toggles.erase("enlarge"); });
     Rect image{x, y + 39, w, h - 72};
@@ -517,15 +537,15 @@ void Workspace::glyphs(Frame& f, Rect r, const Font&, Face& face)
            13, dim);
     return;
   }
-  auto [cols, cw, start, n, begin, end] = f.grid({x, y + 31, grid, h - 31}, "glyphs", filtered.size(), 72, 76);
-  if (!filtered.empty())
+  auto [cols, cw, start, n, begin, end] = f.grid({x, y + 31, grid, h - 31}, "glyphs", matches.size(), 72, 76);
+  if (!matches.empty())
   {
     Image pixels(grid - 5, n * 76, base);
     f.recycle(begin, end - begin, 1);
     for (int i = begin; i < end; ++i)
     {
       profile::checkpoint();
-      auto c = filtered[i];
+      auto c = matches[i];
       int left = i % cols * cw, top = (i / cols - start) * 76;
       Rect a{x + left, y + 31 + top, cw - 5, 71};
       bool current = int(c.gid) == s.gid && (byId || s.glyphCp == c.cp);
@@ -568,7 +588,7 @@ void Workspace::glyphs(Frame& f, Rect r, const Font&, Face& face)
     }
     f.image({x, y + 31, pixels.w, pixels.h}, std::move(pixels));
   }
-  if (filtered.empty())
+  if (matches.empty())
   {
     f.text({x, y + 44, w, 32}, "No glyphs match this query", 14, dim);
     return;

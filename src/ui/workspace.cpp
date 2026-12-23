@@ -163,7 +163,7 @@ void Frame::btn(Rect r, const string& title, Action fn, bool on, string tip)
 {
   box(r, on ? selected : button, radius);
   text({r.x + 3, r.y, r.w - 6, r.h}, title, 13, on ? accent : fg, true, true).action = true;
-  hit(r, std::move(fn), tip.empty() ? title : tip);
+  hit(r, std::move(fn), tip.empty() ? title : std::move(tip));
 }
 void Frame::toggle(Rect r, const string& title, const string& key)
 {
@@ -211,9 +211,10 @@ void Frame::tabs(Rect r, const std::vector<string>& titles)
     Rect area{x, r.y, width, r.h};
     text(area, t, 14, chosen ? accent : dim, true, true).action = true;
     if (chosen)
+    {
       conditions += t + "\n";
-    if (chosen)
       box({x, r.y + r.h - 2, width, 2}, accent, 1, true);
+    }
     hit(area, [i](State& v) { v.tab[v.page] = i; }, t);
     x += width;
     ++i;
@@ -352,19 +353,28 @@ Face& Workspace::face(const Font& f, int px, const string& axes)
   if (key != faceKey)
   {
     auto next = std::make_unique<Face>(f, px, axes);
-    gridTiles.clear();
-    scan = {};
-    inspection.reset();
-    preview = {};
-    shaped = {};
+    clearFace();
     active = std::move(next);
-    cells.clear();
-    info.clear();
-    selectedGid = -1;
-    searchKey.clear();
-    faceKey = key;
+    faceKey = std::move(key);
   }
   return *active;
+}
+
+void Workspace::clearFace()
+{
+  faceKey.clear();
+  active.reset();
+  cells = std::vector<Cell>();
+  filtered = std::vector<Cell>();
+  searchKey.clear();
+  info.clear();
+  inspection.reset();
+  glyphInfo.clear();
+  selectedGid = -1;
+  gridTiles.clear();
+  scan = {};
+  preview = {};
+  shaped = {};
 }
 
 void Workspace::refresh(State& s)
@@ -425,17 +435,12 @@ void Workspace::refresh(State& s)
   }
   matchKey.clear();
   matched = {};
+  candidate = {};
   comparisons.clear();
   comparisonBytes = 0;
   files.clear();
   extra.clear();
-  faceKey.clear();
-  active.reset();
-  cells.clear();
-  info.clear();
-  gridTiles.clear();
-  scan = {};
-  shaped = {};
+  clearFace();
 }
 FcConfig* Workspace::current(const State& s)
 {
@@ -596,6 +601,8 @@ Frame Workspace::build(State state, int width, int height)
   {
     s.notice = e.what();
   }
+  if (s.page != Fallback || s.tab[Fallback] != 0 || !s.choice.empty() || !s.details.empty())
+    candidate = {};
   if (s.choice != "languages")
     s.input.erase("languageDraft");
   f.type = type;
@@ -606,7 +613,7 @@ Frame Workspace::build(State state, int width, int height)
     auto best = match(system.get(), request, false).best;
     s.fontId = best.pattern ? best.id() : catalog.fonts.front().id();
     if (best.pattern)
-      extra[best.id()] = best;
+      extra[s.fontId] = std::move(best);
   }
   if (s.page != Unicode || s.tab[Unicode] != EmojiTab || !s.on("emojiTiles") || !s.details.empty() ||
       !s.choice.empty())

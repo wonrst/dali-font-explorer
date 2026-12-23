@@ -251,6 +251,8 @@ void fonts()
   Face common(m.best, 32);
   require(common.shape(utf8(0x10ffff), {}).missing == 1, "missing glyph");
   require(common.shape("", {}).glyphs.empty(), "empty shape");
+  rejects([&] { common.shape("a\xf0\x9f", {}); }, "shape rejects incomplete UTF-8");
+  rejects([] { sequence("a\x80"); }, "sequence rejects malformed UTF-8");
   require(!common.preview(req.text, {}).glyphs.empty(), "mixed preview");
   auto latin = common.preview("office", {});
   auto rtl = common.preview("אב", {});

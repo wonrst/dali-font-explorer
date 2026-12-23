@@ -64,12 +64,13 @@ std::string utf8(int cp)
   U8_APPEND_UNSAFE(buf, n, cp);
   return {buf, static_cast<size_t>(n)};
 }
-std::vector<Point> decode(const std::string& t)
+namespace
+{
+template <typename Visitor> void visitPoints(const std::string& t, Visitor visit)
 {
   if (t.size() > INT32_MAX)
     throw std::length_error("Text too long for ICU");
   int32_t i = 0, units = 0, len = t.size();
-  std::vector<Point> out;
   while (i < len)
   {
     int start = i;
@@ -77,9 +78,20 @@ std::vector<Point> decode(const std::string& t)
     U8_NEXT(t.data(), i, len, cp);
     if (cp < 0)
       throw std::invalid_argument("Invalid UTF-8 at byte " + std::to_string(start));
-    out.push_back({cp, start, units});
+    visit(Point{cp, start, units});
     units += U16_LENGTH(cp);
   }
+}
+} // namespace
+
+void validateUtf8(const std::string& t)
+{
+  visitPoints(t, [](Point) {});
+}
+std::vector<Point> decode(const std::string& t)
+{
+  std::vector<Point> out;
+  visitPoints(t, [&](Point p) { out.push_back(p); });
   return out;
 }
 int parseCode(const std::string& input)
@@ -97,7 +109,7 @@ int parseCode(const std::string& input)
   auto r = std::from_chars(p, end, value, 16);
   return r.ec == std::errc() && r.ptr == end && value >= 0 && value <= 0x10ffff ? value : -1;
 }
-std::string fold(std::string s)
+std::string fold(const std::string& s)
 {
   std::string out;
   icu::UnicodeString::fromUTF8(s).foldCase().toUTF8String(out);
@@ -189,12 +201,13 @@ string bidi(int cp)
 string sequence(const string& text)
 {
   string seq;
-  for (auto p : decode(text))
-  {
-    if (!seq.empty())
-      seq += " ";
-    seq += code(p.cp);
-  }
+  visitPoints(text,
+              [&](Point p)
+              {
+                if (!seq.empty())
+                  seq += " ";
+                seq += code(p.cp);
+              });
   return seq;
 }
 Analysis analyze(const string& t, bool runs)
@@ -253,7 +266,7 @@ Analysis analyze(const string& t, bool runs)
 }
 Rows normalization(const string& t)
 {
-  decode(t);
+  validateUtf8(t);
   auto u = icu::UnicodeString::fromUTF8(t);
   UErrorCode e = U_ZERO_ERROR;
   Rows out = {{"Original", t}};

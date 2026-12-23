@@ -282,6 +282,7 @@ size_t Match::missingCount(const std::vector<Point>& points)
 }
 Match match(FcConfig* cfg, const Request& req, bool full)
 {
+  profile::checkpoint();
   profile::Scope timer(profile::stats.matching);
   Pattern p(FcPatternCreate(), FcPatternDestroy);
   if (!p)
@@ -331,6 +332,8 @@ Match match(FcConfig* cfg, const Request& req, bool full)
   }
   if (!full)
     return m;
+  // A newer request may have arrived during substitution or FcFontMatch.
+  profile::checkpoint();
   Set sorted(FcFontSort(cfg, p.get(), req.trim, nullptr, &result), FcFontSetDestroy);
   if (sorted)
     for (int i = 0; i < sorted->nfont; ++i)

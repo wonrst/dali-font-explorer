@@ -296,7 +296,7 @@ Rows Face::glyphDetails(unsigned gid, const Image* strike) const
 Shape Face::shape(const std::string& text, const Params& p) const
 {
   profile::Scope timer(profile::stats.shaping);
-  decode(text);
+  validateUtf8(text);
   std::unique_ptr<hb_buffer_t, decltype(&hb_buffer_destroy)> b(nullptr, hb_buffer_destroy);
   {
     profile::Scope bufferTimer(profile::stats.hbBuffer);

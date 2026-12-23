@@ -52,7 +52,7 @@ void run()
     check(w.catalog.fonts[i].weight == 80 || w.catalog.fonts[i].variable, "weight");
   s.go(Fonts, GlyphsTab);
   auto a = build();
-  check(!w.cells.empty() && w.info.empty(), "lazy cmap");
+  check(!w.cells.empty() && w.filtered.empty() && w.info.empty(), "unfiltered grid uses the cmap directly");
   auto original = a.images.at(1).second->data;
   auto scroll = a.scrolls.at(1);
   check(scroll.offsetAt(scroll.r.y - 1) == 0 && scroll.offsetAt(scroll.r.y + scroll.r.h) == scroll.maximum,
@@ -102,12 +102,25 @@ void run()
     s.go(Fonts, GlyphsTab);
   }
   s.zoom = 100;
+  s.toggles.insert("byId");
+  s["glyph"] = "1";
+  build();
+  check(w.filtered.size() == 1 && s.gid == 1, "exact decimal glyph ID");
+  for (auto query : {"01", "1a", "-1", "999999999999"})
+  {
+    s["glyph"] = query;
+    build();
+    check(w.filtered.empty(), "reject noncanonical or invalid glyph ID");
+  }
+  s.toggles.erase("byId");
+  s["glyph"].clear();
   s.go(Fonts, DetailsTab);
   build();
   check(!w.info.empty(), "details");
   ++s.refresh;
   s.go(Settings);
   build();
+  check(!w.inspection && w.glyphInfo.empty() && w.cells.empty() && w.filtered.empty(), "release glyph data");
   check(w.generation == 1 && w.catalog.fonts.size() == n && s.fontId == id && !w.active &&
             w.gridTiles.count() == 0,
         "refresh");
@@ -212,7 +225,13 @@ void run()
   s.go(Shaping);
   s["text"] = "office AV";
   s["lang"] = "en";
-  check(build().images.size() == 2, "one shaping preview and one glyph strip");
+  auto output = build();
+  check(output.images.size() == 2, "one shaping preview and one glyph strip");
+  s.first["output"] = 1;
+  check(build().images.front() == output.images.front(), "reuse the run while scrolling glyphs");
+  s.toggles.erase("baseline");
+  check(build().images.front() != output.images.front(), "paint invalidation");
+  s.toggles.insert("baseline");
   check(!w.thumbnails.face && w.emojiRows.empty(), "release grid face and row references");
   auto old = w.shaped.key;
   s["features"] = "liga=0,kern=0";
@@ -223,11 +242,15 @@ void run()
   build();
   check(w.shaped.result.direction == "rtl" && w.shaped.result.language == "ja", "language direction");
   s.go(Fallback);
-  build();
+  auto candidates = build();
   auto key = w.matchKey;
+  auto beforeScroll = profile::stats.hbCalls;
+  s.first["candidates"] = 1;
+  check(!candidates.images.empty() && build().images == candidates.images &&
+            profile::stats.hbCalls == beforeScroll,
+        "candidate scroll reuses shaping and pixels");
   s["text"] = "骨";
-  build();
-  check(w.matchKey == key, "non-charset cache");
+  check(build().images != candidates.images && w.matchKey == key, "text updates preview without rematching");
   s.toggles.insert("charset");
   build();
   check(key != w.matchKey, "charset mode");

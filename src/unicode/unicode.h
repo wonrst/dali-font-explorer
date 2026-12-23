@@ -14,7 +14,7 @@ std::string number(double value, int decimals = 2);
 std::string hex(int cp, int width = 4);
 std::string code(int cp);
 std::string utf8(int cp);
-std::string fold(std::string text);
+std::string fold(const std::string& text);
 std::string name(int cp);
 std::string token(int cp);
 std::string block(int cp);
@@ -24,6 +24,7 @@ struct Point
 {
   int cp, byte, unit;
 };
+void validateUtf8(const std::string& text);
 std::vector<Point> decode(const std::string& text);
 std::vector<std::string> split(const std::string& value, char sep);
 

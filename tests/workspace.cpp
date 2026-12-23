@@ -128,8 +128,13 @@ int main()
     follow(comparison, s, "Copy A to B");
     comparison = ws.build(s, 1380, 870);
     require(s["features"] == s["featuresB"] && s["lang"] == s["langB"] && comparison.images.size() == 2 &&
-                comparison.images[0].second->data == comparison.images[1].second->data,
-            "copy A to B");
+                comparison.images[0].second == comparison.images[1].second,
+            "copy A to B shares the same preview");
+    auto loads = profile::stats.loads;
+    require(ws.build(s, 1380, 870).images == comparison.images && profile::stats.loads == loads,
+            "unchanged comparison reuses both previews");
+    require(ws.build(s, 1100, 740).images.front().second != comparison.images.front().second,
+            "resize updates preview dimensions");
     {
       auto saved = s;
       s["features"] = "kern=1,liga[1:3]=0,clig=0";
