@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "workspace.h"
+#include FT_TRUETYPE_TABLES_H
 #include <algorithm>
 #include <stdexcept>
 #include <unicode/uchar.h>
@@ -273,132 +274,201 @@ void builder(Frame& f, Rect r, const std::vector<Point>& points)
 }
 } // namespace
 
-// Use the installed color face for single-glyph thumbnails only. The enlarged sample and
-// the sequence list retain DALi fallback. Neither is a sequence support test.
-int Workspace::emojiGlyph(int index)
+int EmojiThumbnails::shape(const string& text) const
 {
-  if (!emojiFace)
-    return -1;
-  int& cached = emojiGlyphs[index];
-  if (cached != -2)
-    return cached;
-  const auto& text = emoji[index];
   auto points = decode(text);
-  if (text.find("\uFE0E") == string::npos &&
-      (points.size() > 1 || u_hasBinaryProperty(points.front().cp, UCHAR_EMOJI_PRESENTATION)))
+  if (text.find("\uFE0E") != string::npos ||
+      (points.size() == 1 && !u_hasBinaryProperty(points.front().cp, UCHAR_EMOJI_PRESENTATION)))
+    return label;
+  auto result = face->shape(text, {});
+  return !result.missing && result.glyphs.size() == 1 ? int(result.glyphs.front().id) : label;
+}
+
+std::shared_ptr<const Image> EmojiThumbnails::tile(unsigned gid)
+{
+  if (failures.count(gid))
+    return {};
+  auto image = tiles.get(
+      {{}, gid, width, height, fg},
+      [&] { return colorThumbnail(*face, gid, width, height, fg, missingSvgHooks); }, false);
+  if (image->status == RasterStatus::Ready)
+    return image;
+  missingSvgHooks |= image->status == RasterStatus::MissingSvgHooks;
+  if (image->status != RasterStatus::Failed)
+    failures.emplace(gid, image->status);
+  return {};
+}
+
+std::shared_ptr<const Image> EmojiThumbnails::get(int index, const string& text)
+{
+  int& gid = glyphs[index];
+  try
   {
+    if (gid == unknown)
+      gid = shape(text);
+    if (gid >= 0)
+    {
+      if (auto image = tile(gid))
+        return image;
+      gid = failures.count(gid) ? label : unknown;
+    }
+  }
+  catch (const std::runtime_error&)
+  {
+    gid = unknown;
+  }
+  catch (const std::bad_alloc&)
+  {
+    gid = unknown;
+  }
+  return {};
+}
+
+RasterStatus EmojiThumbnails::probe()
+{
+  auto ft = face->get();
+  if (!FT_HAS_COLOR(ft))
+    return RasterStatus::Monochrome;
+  // A missing SVG renderer rules out SVG slots, not other formats in the file.
+  auto has = [&](unsigned tag)
+  {
+    FT_ULong len = 0;
+    return !FT_Load_Sfnt_Table(ft, tag, 0, nullptr, &len) && len;
+  };
+  bool transient = false;
+  for (auto sample : {"😀", "👍", "❤️", "🇰🇷", "👩‍💻"})
+  {
+    profile::checkpoint();
+    int gid = shape(sample);
+    if (gid < 0)
+      continue;
+    if (tile(gid))
+      return RasterStatus::Ready;
+    if (missingSvgHooks && !has(FT_MAKE_TAG('C', 'O', 'L', 'R')) && !has(FT_MAKE_TAG('C', 'B', 'D', 'T')) &&
+        !has(FT_MAKE_TAG('s', 'b', 'i', 'x')))
+      return RasterStatus::MissingSvgHooks;
+    transient |= !failures.count(gid);
+  }
+  return transient ? RasterStatus::Failed : RasterStatus::Unsupported;
+}
+
+void Workspace::prepareEmojiFace()
+{
+  if (probed && std::all_of(emojiProbes.begin(), emojiProbes.end(),
+                            [&](const Probe& p) { return fileIdentity(catalog.fonts[p.font]) == p.key; }))
+  {
+    if (!thumbnails.face && thumbnails.font >= 0)
+      thumbnails.face = std::make_unique<Face>(catalog.fonts[thumbnails.font], 32);
+    return;
+  }
+
+  probed = false;
+  emojiProbes.clear();
+  emojiRows.clear();
+  thumbnails = {};
+  bool retry = false;
+  for (size_t i = 0; i < catalog.fonts.size(); ++i)
+  {
+    const auto& font = catalog.fonts[i];
+    if (!font.color || !font.supports(0x1f600))
+      continue;
+    profile::checkpoint();
+    emojiProbes.push_back({i, fileIdentity(font), RasterStatus::Failed});
+    auto& status = emojiProbes.back().status;
+    EmojiThumbnails trial;
+    trial.font = int(i);
     try
     {
-      auto shape = emojiFace->shape(text, {});
-      if (!shape.missing && shape.glyphs.size() == 1)
-        return cached = int(shape.glyphs.front().id);
+      trial.face = std::make_unique<Face>(font, 32);
+      status = trial.probe();
     }
     catch (const std::runtime_error&)
     {
+      // Opening the file or allocating the shaping buffer may succeed next time.
     }
+    retry |= status == RasterStatus::Failed;
+    // Prefer a demonstrated color result. Keep the first inconclusive face
+    // for per-glyph trials if no better candidate exists (e.g. partial COLRv1).
+    if (status == RasterStatus::Ready || (status == RasterStatus::Unsupported && thumbnails.font < 0))
+      thumbnails = std::move(trial);
+    if (status == RasterStatus::Ready)
+      break;
   }
-  return cached = -1;
+  if (thumbnails.face)
+    thumbnails.glyphs.assign(emoji.size(), EmojiThumbnails::unknown);
+  probed = !retry;
 }
+
 void Workspace::emojiGrid(Frame& f, Rect r)
 {
   auto& s = f.s;
-  if (!emojiFace && !noEmojiFace)
-  {
-    emojiFamily.clear();
-    for (auto& font : catalog.fonts)
-      if (font.color && font.supports(0x1f600))
-      {
-        try
-        {
-          emojiFace = std::make_unique<Face>(font, 32);
-          emojiFamily = font.family;
-          emojiFaceId = font.id();
-          break;
-        }
-        catch (const std::runtime_error&)
-        {
-          continue;
-        }
-      }
-  }
-  noEmojiFace = !emojiFace;
+  prepareEmojiFace();
+  auto& cache = thumbnails;
   auto g = f.grid(r, "emojiGrid", emojiHits.size(), 78, 74);
   if (!std::binary_search(emojiHits.begin(), emojiHits.end(), s.emojiIndex))
     s.emojiIndex = emojiHits.front();
   profile::Scope timer(profile::stats.compose);
-  if (!emojiFace)
-    f.recycle(g.begin, g.end - g.begin, 1);
-  emojiGlyphs.resize(emoji.size(), -2);
+  f.recycle(0, 0, 1);
+  // Two three-row wheel steps of headroom. Never reserve memory up front.
+  const size_t tileBytes = Tiles::entryBytes(EmojiThumbnails::width * EmojiThumbnails::height);
+  cache.tiles.setBudget(std::clamp(size_t(g.columns) * (g.rows + 6) * tileBytes, EmojiThumbnails::smallBudget,
+                                   size_t(10 * 1024 * 1024)));
   emojiRows.resize(g.rows);
-  // Keep overlapping rows in their existing DALi texture slots as they move.
-  f.images.resize(g.rows);
+  decltype(f.images) rows(g.rows);
   for (int row = 0; row < g.rows; ++row)
   {
     int begin = g.begin + row * g.columns, end = std::min(begin + g.columns, g.end);
     int slot = (g.top + row) % g.rows;
-    int selectedIndex = -1;
-    for (int j = begin; j < end; ++j)
-      if (emojiHits[j] == s.emojiIndex)
-        selectedIndex = s.emojiIndex;
     auto& old = emojiRows[slot];
-    auto pixels = old.pixels.lock();
-    std::shared_ptr<Image> canvas;
-    if (!pixels || old.first != begin || old.selected != selectedIndex || old.width != r.w)
-    {
-      canvas = std::make_shared<Image>(r.w - 8, 74, panel);
-    }
-    else
+    auto pixels = old.first == begin && old.width == r.w ? old.pixels.lock() : nullptr;
+    if (pixels)
       ++profile::stats.rowReuse;
+    else
+      old = {};
+    std::shared_ptr<Image> canvas;
+    bool retry = false;
     for (int j = begin; j < end; ++j)
     {
       profile::checkpoint();
       int i = emojiHits[j], left = (j - begin) * g.stride;
       Rect cell{r.x + left, r.y + row * 74, g.stride - 8, 70};
-      bool active = i == selectedIndex;
-      auto bg = active ? selected : panel;
-      if (canvas && active)
+      if (i == s.emojiIndex)
       {
-        canvas->bands.push_back({float(left), 68.f, float(cell.w), 2, accent});
-        for (int k = 0; k < cell.h; ++k)
-          std::fill_n(canvas->data.begin() + k * canvas->w + left, cell.w, opaque(bg));
+        f.selectedRow = slot;
+        f.selectedCell = {left, 0, cell.w, cell.h};
       }
-      int gid = emojiGlyph(i);
-      if (canvas && gid >= 0)
+      if (!pixels && cache.face)
       {
-        try
+        if (auto image = cache.get(i, emoji[i]))
         {
-          // Keep the same 42 × 34 content box and one pixel for rounded
-          // bearings. The rest of the margin already exists in the row.
-          auto image = emojiTiles.get({emojiFaceId, unsigned(gid), 44, 36, bg},
-                                      [&] { return glyphImage(*emojiFace, gid, 44, 36, {bg, fg}, false, 1); });
-          if (image->status != RasterStatus::Ready)
-            gid = emojiGlyphs[i] = -1;
-          else
-            for (int k = 0; k < image->h; ++k)
-              std::copy_n(image->data.begin() + k * image->w, image->w,
-                          canvas->data.begin() + (17 + k) * canvas->w + left + (cell.w - image->w) / 2);
+          if (!canvas)
+            canvas = std::make_shared<Image>(r.w - 8, 74, panel, true);
+          for (int k = 0; k < image->h; ++k)
+            std::copy_n(image->data.begin() + k * image->w, image->w,
+                        canvas->data.begin() + (17 + k) * canvas->w + left + (cell.w - image->w) / 2);
         }
-        catch (const std::runtime_error&)
-        {
-          gid = emojiGlyphs[i] = -1;
-        }
+        retry |= cache.glyphs[i] == EmojiThumbnails::unknown;
       }
-      if (gid < 0)
+      if (!cache.face || cache.glyphs[i] < 0)
       {
         ++profile::stats.fallbackLabels;
+        f.emojiLabels.push_back(i);
         f.text(cell, emoji[i], 31, fg, false, true);
       }
       else
         ++profile::stats.colorTiles;
       f.hit(cell, [i](State& v) { v.emojiIndex = i; }, sequence(emoji[i]));
     }
-    if (canvas)
+    if (!pixels)
     {
-      pixels = std::move(canvas);
-      old = {begin, selectedIndex, r.w, pixels};
+      // An all-Label row needs only a solid backdrop, regardless of viewport width.
+      pixels = canvas ? std::move(canvas) : std::make_shared<Image>(1, 1, panel, true);
+      if (!retry)
+        old = {begin, r.w, pixels};
     }
-    f.images[slot] = {{r.x, r.y + row * 74, r.w - 8, 74}, pixels};
+    rows[slot] = {{r.x, r.y + row * 74, r.w - 8, 74}, pixels};
   }
+  f.images = std::move(rows);
 }
 void Workspace::unicode(Frame& f, Rect r)
 {
@@ -491,11 +561,22 @@ void Workspace::unicode(Frame& f, Rect r)
       int pos = y + 265;
       if (h >= 427)
       {
-        auto source = emojiGlyphs[s.emojiIndex] >= 0 ? emojiFamily : string("DALi Label");
-        if (emojiGlyphs[s.emojiIndex] >= 0)
-          f.conditions += "Grid   " + emojiFaceId + "\n";
+        string source = "DALi Label", identity;
+        if (thumbnails.face && thumbnails.glyphs[s.emojiIndex] >= 0)
+        {
+          const auto& font = catalog.fonts[thumbnails.font];
+          auto family = thumbnails.face->get()->family_name;
+          source = family ? family : font.family;
+          identity = "Grid   " + font.id();
+          f.conditions += identity + "\n";
+        }
+        else if (thumbnails.face && f.selectedRow < 0 &&
+                 thumbnails.glyphs[s.emojiIndex] == EmojiThumbnails::unknown)
+          source = "Not sampled";
         source += "    ·    Preview  DALi Label";
         f.text({x, y + 396, w, 30}, "Grid   ·   " + source, small, dim);
+        if (!identity.empty())
+          source += "\n" + identity;
         f.inspect({x, y + 396, w, 30}, "Preview source", source);
       }
       for (auto page : {Unicode, Fallback, Shaping})

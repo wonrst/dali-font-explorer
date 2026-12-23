@@ -202,7 +202,7 @@ class App : public ConnectionTracker
     return v;
   }
   // One mesh per visible image. Additional strips share its texture and draw call.
-  void mesh(Picture& p, const Image& img)
+  void mesh(Picture& p, const Image& img, Rect selection)
   {
     struct Vertex
     {
@@ -242,6 +242,16 @@ class App : public ConnectionTracker
     }
     else
       quad(0, 0, 1, 1, bg, false);
+    // Reuse the same transparent row pixels when the selection changes.
+    if (selection.w)
+    {
+      float left = float(selection.x) / p.bounds.w, right = float(selection.x + selection.w) / p.bounds.w;
+      float bottom = float(selection.h) / p.bounds.h;
+      quad(left, 0, right, bottom, UiColor(selected).GetRgba(), false);
+      auto stripe = UiColor(accent).GetRgba();
+      stripe.a = 0;
+      quad(left, bottom - 2.f / p.bounds.h, right, bottom, stripe, false);
+    }
     for (auto& line : img.bands)
     {
       auto color = UiColor(line.color).GetRgba();
@@ -253,7 +263,7 @@ class App : public ConnectionTracker
     }
     p.vertices.SetData(vertices.data(), vertices.size());
   }
-  void picture(size_t i, Rect r, const Image& img, const Image* previous)
+  void picture(size_t i, Rect r, const Image& img, const Image* previous, bool selectionChanged)
   {
     if (!shader)
     {
@@ -313,8 +323,8 @@ void main(){
     bool newSize = !p.texture || p.w != img.w || p.h != img.h;
     bool pixelated = img.inspection && img.inspection->scale >= 1;
     if (newSize || !previous || previous->background != img.background || previous->bands != img.bands ||
-        img.inspection || previous->inspection)
-      mesh(p, img);
+        img.inspection || previous->inspection || selectionChanged)
+      mesh(p, img, int(i) == frame.selectedRow ? frame.selectedCell : Rect{});
     if (newSize)
     {
       ++allocations;
@@ -394,15 +404,67 @@ void main(){
     v.SetBorderlineColor(UiColor(focused ? theme::focus : stroke));
     v.SetBorderlineWidth((focused ? 2 : border) * scale);
   }
+  // Emoji labels are a sparse, sorted subsequence of the search results. Align
+  // matching IDs and the fixed preview/footer even when the label count changes.
+  void recycleEmoji(Frame& old)
+  {
+    const auto& before = old.emojiLabels;
+    const auto& after = frame.emojiLabels;
+    if (before == after)
+      return;
+    const size_t start = frame.window.slot;
+    const size_t last = old.labels.size(), next = frame.labels.size();
+    if (last < start + before.size() || next < start + after.size() ||
+        last - before.size() != next - after.size())
+      return;
+    if (next > last)
+    {
+      // Empty handles/specs are initialized by the normal binding path.
+      old.labels.resize(next);
+      if (texts.size() < next)
+        texts.resize(next);
+    }
+    auto exchange = [&](size_t a, size_t b)
+    {
+      std::swap(old.labels[a], old.labels[b]);
+      std::swap(texts[a], texts[b]);
+    };
+    // Matches never cross. Move left-bound slots forwards, right-bound slots
+    // backwards, so an exchange can only displace a slot that is free.
+    std::vector<std::pair<size_t, size_t>> right;
+    auto align = [&](size_t from, size_t to)
+    {
+      if (from > to)
+        exchange(from, to);
+      else if (from < to)
+        right.emplace_back(from, to);
+    };
+    size_t i = 0;
+    for (size_t j = 0; j < after.size(); ++j)
+    {
+      while (i < before.size() && before[i] < after[j])
+        ++i;
+      if (i < before.size() && before[i] == after[j])
+        align(start + i, start + j);
+    }
+    for (size_t k = 0; k < last - start - before.size(); ++k)
+      align(start + before.size() + k, start + after.size() + k);
+    for (auto it = right.rbegin(); it != right.rend(); ++it)
+      exchange(it->first, it->second);
+  }
+
   // Keep overlap in the same DALi Label. Full value/style checks below still apply
   // when a search changes the rows, or when two pages happen to have the same geometry.
   void recycleLabels(Frame& old)
   {
     const auto& next = frame.window;
     const auto& last = old.window;
+    if (resized || frame.s.page != old.s.page || frame.s.tab != old.s.tab || next.slot != last.slot)
+      return;
+    if (!old.emojiLabels.empty() || !frame.emojiLabels.empty())
+      return recycleEmoji(old);
     int delta = next.first - last.first;
-    if (resized || frame.s.page != old.s.page || frame.s.tab != old.s.tab || next.slot != last.slot ||
-        next.count != last.count || !delta || abs(delta) >= next.count ||
+    if (next.count != last.count || !delta || abs(delta) >= next.count ||
         size_t(next.slot + next.count) > old.labels.size())
       return;
     if (delta < 0)
@@ -465,9 +527,13 @@ void main(){
     for (auto& [r, image] : frame.images)
     {
       const Image* prev = i < old.images.size() ? old.images[i].second.get() : nullptr;
-      bool changed = resized || prev != image.get() || !(old.images[i].first == r);
+      bool selectionChanged =
+          (int(i) == frame.selectedRow || int(i) == old.selectedRow) &&
+          (frame.selectedRow != old.selectedRow || !(frame.selectedCell == old.selectedCell) || !prev ||
+           old.images[i].first.w != r.w);
+      bool changed = resized || prev != image.get() || !(old.images[i].first == r) || selectionChanged;
       if (changed)
-        picture(i, r, *image, prev);
+        picture(i, r, *image, prev, selectionChanged);
       if (image->inspection)
       {
         inspecting = true;
@@ -514,13 +580,15 @@ void main(){
                                                : regular;
       }
       if (i == texts.size())
+        texts.emplace_back();
+      if (!texts[i])
       {
         auto l = Label::New("");
         l.SetSensitive(false);
         l.SetTextOverflowMode(Text::OverflowMode::ELLIPSIS);
         l.SetVerticalTextAlignment(Text::Alignment::CENTER);
         labels.Add(l);
-        texts.push_back(l);
+        texts[i] = l;
       }
       if (unchangedSize && i < old.labels.size())
       {
@@ -537,7 +605,7 @@ void main(){
         }
       }
       auto l = texts[i];
-      const LabelSpec* prev = i < old.labels.size() ? &old.labels[i] : nullptr;
+      const LabelSpec* prev = i < old.labels.size() && old.labels[i].size ? &old.labels[i] : nullptr;
       ++i;
       if (!prev)
         l.SetVisible(true);
@@ -667,6 +735,7 @@ void main(){
                 << " compose=" << m.compose << " emojiSearch=" << m.emojiSearch << " hbCalls=" << m.hbCalls
                 << " loads=" << m.loads << " scales=" << m.scales << " rowReuse=" << m.rowReuse
                 << " fallbackLabels=" << m.fallbackLabels << " colorTiles=" << m.colorTiles
+                << " emojiTop=" << (frame.s.first.count("emojiGrid") ? frame.s.first.at("emojiGrid") : 0)
                 << " matchHits=" << m.matchHits << " pending=" << int(moreScroll) << "\n";
       pendingCounts = true;
       if (std::getenv("EXPLORER_RENDER_CALLBACK"))
@@ -704,6 +773,7 @@ void main(){
         auto offsets = std::move(state.first);
         state = frame.s;
         state.first = std::move(offsets);
+        moreScroll = state.first != frame.s.first;
       }
       else
         state = frame.s;

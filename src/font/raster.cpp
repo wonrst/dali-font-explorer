@@ -24,6 +24,10 @@ const char* Image::issue() const
   {
   case RasterStatus::Failed:
     return "Raster failed";
+  case RasterStatus::MissingSvgHooks:
+    return "Missing SVG hooks";
+  case RasterStatus::Monochrome:
+    return "No color bitmap";
   case RasterStatus::UnsupportedPaint:
     return "Unsupported COLRv1 paint";
   case RasterStatus::Unsupported:
@@ -280,13 +284,37 @@ RasterStatus solidLayers(FT_Face f, unsigned gid, FT_OpaquePaint root, FT_Color 
   return RasterStatus::Ready;
 }
 #endif
-Raster load(FT_Face f, unsigned gid, unsigned fg)
+// Keep the FreeType 2.11 build usable with newer runtime libraries.
+#if FREETYPE_MAJOR > 2 || FREETYPE_MINOR >= 12
+constexpr auto missingHooks = FT_Err_Missing_SVG_Hooks;
+#else
+constexpr int missingHooks = 0x9e; // FT_Err_Missing_SVG_Hooks since 2.12
+#endif
+RasterStatus loadFailure(FT_Error error)
+{
+  switch (FT_ERROR_BASE(error))
+  {
+  case missingHooks:
+    return RasterStatus::MissingSvgHooks;
+  case FT_Err_Invalid_Glyph_Index:
+  case FT_Err_Unimplemented_Feature:
+  case FT_Err_Cannot_Render_Glyph:
+  case FT_Err_Invalid_Glyph_Format:
+    return RasterStatus::Unsupported;
+  default:
+    return RasterStatus::Failed; // Includes allocation errors. Allow retry.
+  }
+}
+Raster load(FT_Face f, unsigned gid, unsigned fg, bool skipSvg = false)
 {
   ++profile::stats.loads;
   profile::Scope timer(profile::stats.raster);
   Raster out;
-  if (FT_Load_Glyph(f, gid, FT_LOAD_COLOR | FT_LOAD_NO_HINTING))
+  if (auto error = FT_Load_Glyph(f, gid, FT_LOAD_COLOR | FT_LOAD_NO_HINTING))
+  {
+    out.status = loadFailure(error);
     return out;
+  }
   auto slot = f->glyph;
   out.metrics = slot->metrics;
   if (FT_HAS_COLOR(f) && slot->format == FT_GLYPH_FORMAT_OUTLINE)
@@ -306,11 +334,18 @@ Raster load(FT_Face f, unsigned gid, unsigned fg)
     }
 #endif
   }
-  if (FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL))
+  if (skipSvg && slot->format == FT_MAKE_TAG('S', 'V', 'G', ' '))
   {
-    if (slot->format != FT_GLYPH_FORMAT_OUTLINE)
-      out.status = RasterStatus::Unsupported;
+    out.status = RasterStatus::MissingSvgHooks;
     return out;
+  }
+  if (slot->format != FT_GLYPH_FORMAT_BITMAP)
+  {
+    if (auto error = FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL))
+    {
+      out.status = loadFailure(error);
+      return out;
+    }
   }
   auto& b = slot->bitmap;
   out.bitmap = b;
@@ -386,10 +421,10 @@ Image render(const Face& face, const Shape& shape, int w, int h, const Paint& p,
   }
   return image;
 }
-Image glyphImage(const Face& face, unsigned gid, int w, int h, const Paint& p, bool inspect, int padding)
+static Image strike(const Face& face, unsigned gid, const Raster& raster, int w, int h, const Paint& p,
+                    bool inspect, int padding, bool transparent)
 {
   auto f = face.get();
-  auto raster = load(f, gid, p.fg);
   auto& b = raster.bitmap;
   auto m = raster.metrics;
   double left = raster.left, top = raster.top, adv = m.horiAdvance / 64.;
@@ -400,7 +435,7 @@ Image glyphImage(const Face& face, unsigned gid, int w, int h, const Paint& p, b
   double x = round((w - z * (x0 + x1)) / 2), y = round((h + z * (y0 + y1)) / 2);
   if (!inspect)
   {
-    Image image(w, h, p.bg);
+    Image image(w, h, p.bg, transparent);
     image.status = raster.status;
     image.blit(b, x + left * z, y - top * z, z, p.fg);
     return image;
@@ -429,6 +464,24 @@ Image glyphImage(const Face& face, unsigned gid, int w, int h, const Paint& p, b
   if (p.outline && !FT_Load_Glyph(f, gid, FT_LOAD_NO_HINTING | FT_LOAD_COLOR) &&
       slot->format == FT_GLYPH_FORMAT_OUTLINE && slot->outline.n_points)
     decompose(slot->outline, *image.inspection);
+  return image;
+}
+Image glyphImage(const Face& face, unsigned gid, int w, int h, const Paint& p, bool inspect, int padding)
+{
+  return strike(face, gid, load(face.get(), gid, p.fg), w, h, p, inspect, padding, false);
+}
+Image colorThumbnail(const Face& face, unsigned gid, int w, int h, unsigned fg, bool skipSvg)
+{
+  auto raster = load(face.get(), gid, fg, skipSvg);
+  if (raster.status != RasterStatus::Ready || raster.bitmap.pixel_mode != FT_PIXEL_MODE_BGRA)
+  {
+    Image empty(1, 1, 0, true);
+    empty.status = raster.status == RasterStatus::Ready ? RasterStatus::Monochrome : raster.status;
+    return empty;
+  }
+  auto image = strike(face, gid, raster, w, h, {0, fg}, false, 1, true);
+  if (std::none_of(image.data.begin(), image.data.end(), [](Rgba v) { return v.a; }))
+    image.status = RasterStatus::Empty;
   return image;
 }
 } // namespace explorer

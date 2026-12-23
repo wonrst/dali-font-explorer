@@ -179,6 +179,9 @@ void fonts()
         require(ink(img), "bitmap");
       if (f.supports(65) && !f.color)
       {
+        if (!FT_HAS_COLOR(face.get()))
+          require(colorThumbnail(face, gid, 44, 36, 0, false).status != RasterStatus::Ready,
+                  "monochrome glyph cannot prove color support");
         auto strike = glyphImage(face, gid, 180, 180, {0, 0xffffff, true, true, true, true}, true);
         require(ink(strike) && strike.inspection, "inspection");
         const auto& guide = *strike.inspection;

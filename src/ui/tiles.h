@@ -8,14 +8,18 @@
 
 namespace explorer
 {
-// Worker-only. Each key describes the final, opaque pixels of one sample or grid cell.
+// Worker-only. Each key describes the pixels of one sample or grid cell.
 // Grid keys live within one active face, size and axes. Family samples use the catalog generation.
 class Tiles
 {
 public:
   using Key = std::tuple<std::string, unsigned, int, int, unsigned>;
   explicit Tiles(size_t limit) : budget(limit) {}
-  template <typename Raster> std::shared_ptr<const Image> get(Key key, Raster raster)
+  static size_t entryBytes(size_t pixels, const Key& key = {})
+  {
+    return sizeof(Image) + pixels * sizeof(Rgba) + std::get<0>(key).capacity() + sizeof(Entry) + sizeof(Key);
+  }
+  template <typename Raster> std::shared_ptr<const Image> get(Key key, Raster raster, bool cacheIssues = true)
   {
     auto start = profile::enabled ? profile::Clock::now() : profile::Clock::time_point{};
     auto it = entries.find(key);
@@ -29,23 +33,29 @@ public:
     }
     ++profile::stats.misses;
     auto img = std::make_shared<const Image>(raster());
-    auto size = sizeof(Image) + img->data.capacity() * sizeof(Rgba) + std::get<0>(key).capacity() +
-                sizeof(Entry) + sizeof(Key);
-    if (size > budget)
+    auto size = entryBytes(img->data.capacity(), key);
+    if (size > budget || img->status == RasterStatus::Failed ||
+        (!cacheIssues && img->status != RasterStatus::Ready))
       return img;
-    while (bytes + size > budget)
-    {
-      auto old = order.back();
-      bytes -= old->second.bytes;
-      order.pop_back();
-      entries.erase(old);
-      ++profile::stats.evictions;
-    }
+    trim(budget - size);
     auto item = entries.emplace(std::move(key), Entry{std::move(img), size, {}}).first;
-    order.push_front(item);
+    try
+    {
+      order.push_front(item);
+    }
+    catch (...)
+    {
+      entries.erase(item);
+      throw;
+    }
     item->second.position = order.begin();
     bytes += size;
     return item->second.image;
+  }
+  void setBudget(size_t limit)
+  {
+    budget = limit;
+    trim(limit);
   }
   void clear()
   {
@@ -58,6 +68,17 @@ public:
   size_t count() const { return entries.size(); }
 
 private:
+  void trim(size_t limit)
+  {
+    while (bytes > limit)
+    {
+      auto old = order.back();
+      bytes -= old->second.bytes;
+      order.pop_back();
+      entries.erase(old);
+      ++profile::stats.evictions;
+    }
+  }
   struct Entry;
   using Store = std::map<Key, Entry>;
   using Order = std::list<Store::iterator>;

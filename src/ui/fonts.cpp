@@ -518,11 +518,12 @@ void Workspace::glyphs(Frame& f, Rect r, const Font&, Face& face)
       if (tile->status != RasterStatus::Ready)
       {
         f.window = {};
-        string label = tile->status == RasterStatus::UnsupportedPaint ? "COLRv1!"
-                       : tile->status == RasterStatus::Unsupported    ? "Format!"
-                       : tile->status == RasterStatus::Failed         ? "Error"
-                       : c.cp >= 0 && u_isUWhiteSpace(c.cp)           ? "Space"
-                                                                      : "Empty";
+        string label = tile->status == RasterStatus::UnsupportedPaint  ? "COLRv1!"
+                       : tile->status == RasterStatus::MissingSvgHooks ? "SVG!"
+                       : tile->status == RasterStatus::Unsupported     ? "Format!"
+                       : tile->status == RasterStatus::Failed          ? "Error"
+                       : c.cp >= 0 && u_isUWhiteSpace(c.cp)            ? "Space"
+                                                                       : "Empty";
         f.text({a.x, a.y, a.w, 46}, label, 11, dim, false, true);
       }
       if (current)

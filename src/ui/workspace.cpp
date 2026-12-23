@@ -300,13 +300,18 @@ Font Workspace::selectedFont(const State& s)
     return {};
   return catalog.fonts.front();
 }
-Face& Workspace::face(const Font& f, int px, const string& axes)
+string fileIdentity(const Font& f)
 {
-  string key = f.id() + "|" + to_string(px) + "|" + axes;
+  string key = f.id();
   struct stat st{};
   if (!stat(f.file.c_str(), &st))
     key += "|" + to_string(st.st_dev) + ":" + to_string(st.st_ino) + ":" + to_string(st.st_size) + ":" +
            to_string(st.st_mtim.tv_sec) + ":" + to_string(st.st_mtim.tv_nsec);
+  return key;
+}
+Face& Workspace::face(const Font& f, int px, const string& axes)
+{
+  auto key = fileIdentity(f) + "|" + to_string(px) + "|" + axes;
   if (key != faceKey)
   {
     auto next = std::make_unique<Face>(f, px, axes);
@@ -342,12 +347,10 @@ void Workspace::refresh(State& s)
     s.supportError.clear();
     filterKey.clear();
     samples.clear();
-    emojiTiles.clear();
+    thumbnails = {};
     emojiRows.clear();
-    emojiGlyphs.clear();
-    noEmojiFace = false;
-    emojiFace.reset();
-    emojiFamily.clear();
+    emojiProbes.clear();
+    probed = false;
     s.notice = "System catalog refreshed";
   }
   matchKey.clear();
@@ -542,8 +545,15 @@ Frame Workspace::build(State state, int width, int height)
     if (best.pattern)
       extra[best.id()] = best;
   }
-  if (s.page != Unicode || s.tab[Unicode] != EmojiTab || !s.on("emojiTiles"))
-    emojiFace.reset();
+  if (s.page != Unicode || s.tab[Unicode] != EmojiTab || !s.on("emojiTiles") || !s.details.empty() ||
+      !s.choice.empty())
+  {
+    thumbnails.face.reset();
+    emojiRows.clear();
+    // A List/Grid toggle usually returns immediately to the same viewport.
+    if (s.page != Unicode || s.tab[Unicode] != EmojiTab)
+      thumbnails.tiles.setBudget(EmojiThumbnails::smallBudget);
+  }
   auto chosen = selectedFont(s);
   if (s.supporting >= 0)
   {
@@ -704,8 +714,8 @@ Frame Workspace::build(State state, int width, int height)
              : s.notice,
          13, s.notice.empty() ? dim : warning);
   f.text({width - 310, height - 32, 302, 32}, "Ctrl+1–6   Navigate      •      Right-click   Copy", 12, faint);
-  profile::stats.entries = gridTiles.count() + samples.count() + emojiTiles.count();
-  profile::stats.bytes = gridTiles.memory() + samples.memory() + emojiTiles.memory();
+  profile::stats.entries = gridTiles.count() + samples.count() + thumbnails.tiles.count();
+  profile::stats.bytes = gridTiles.memory() + samples.memory() + thumbnails.tiles.memory();
   f.stats = profile::stats;
   f.elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
   return f;

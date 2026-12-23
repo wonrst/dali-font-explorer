@@ -125,8 +125,22 @@ void run()
   check(std::set<string>(w.emoji.begin(), w.emoji.end()).size() == w.emoji.size(),
         "exact sequence deduplication");
   check(w.emoji[0] != w.emoji[1] && w.emoji[1] != w.emoji[2], "presentation selectors");
+  auto verifyLabels = [&](const Frame& f)
+  {
+    check(std::is_sorted(f.emojiLabels.begin(), f.emojiLabels.end()), "ordered fallback cells");
+    for (size_t i = 0; i < f.emojiLabels.size(); ++i)
+      check(f.labels.at(f.window.slot + i).value == w.emoji.at(f.emojiLabels[i]), "fallback identity");
+  };
+  verifyLabels(emoji);
+  check(emoji.emojiLabels.size() >= 2 && emoji.emojiLabels[0] == 0 && emoji.emojiLabels[1] == 1,
+        "text presentation stays on the Label path");
+  s.emojiIndex = 13;
+  auto changed = build();
+  check(changed.selectedRow != emoji.selectedRow && changed.images == emoji.images,
+        "selection changes geometry only");
   s.first["emojiGrid"] = 1;
   auto moved = build();
+  verifyLabels(moved);
   size_t reused = 0;
   for (size_t i = 0; i < emoji.images.size(); ++i)
     reused += emoji.images[i].second == moved.images.at(i).second;
@@ -135,13 +149,22 @@ void run()
   auto returned = build();
   for (size_t i = 0; i < emoji.images.size(); ++i)
     check(emoji.images[i].second->data == returned.images.at(i).second->data, "round trip pixels");
-  check(w.emojiTiles.memory() <= 2 * 1024 * 1024, "emoji thumbnail budget");
+  check(w.thumbnails.tiles.memory() <= 2 * 1024 * 1024, "emoji thumbnail budget");
   s.first["emojiGrid"] = 999999;
-  check(build().labels.size() <= emoji.labels.size() + 1, "emoji grid");
+  auto lastPage = build();
+  verifyLabels(lastPage);
+  check(lastPage.emojiLabels.size() <= 80 && lastPage.images.size() == emoji.images.size(),
+        "bounded grid on the final page");
+  s["emoji"] = w.emoji[1];
+  auto filtered = build();
+  verifyLabels(filtered);
+  check(filtered.emojiLabels == std::vector<int>{1} && filtered.selectedRow == 0, "VS15 search identity");
+  s["emoji"].clear();
   s.go(Shaping);
   s["text"] = "office AV";
   s["lang"] = "en";
   check(build().images.size() == 2, "one shaping preview and one glyph strip");
+  check(!w.thumbnails.face && w.emojiRows.empty(), "release grid face and row references");
   auto old = w.shaped.key;
   s["features"] = "liga=0,kern=0";
   build();

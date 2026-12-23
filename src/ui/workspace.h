@@ -150,6 +150,10 @@ struct Frame
   {
     int slot = 0, first = 0, count = 0;
   } window;
+  // Only cells actually drawn with Labels, in ascending sequence order.
+  std::vector<int> emojiLabels;
+  int selectedRow = -1;
+  Rect selectedCell{}; // row-local geometry
   void recycle(int first, int count, int labelsPerItem)
   {
     window = {int(labels.size()), first * labelsPerItem, count * labelsPerItem};
@@ -188,6 +192,27 @@ struct Frame
   Paint paint();
   Params params();
 };
+// A single worker-owned face at 32 px, default axes/palette and theme foreground.
+// Switching face or catalog replaces the entire cache, including negative results.
+struct EmojiThumbnails
+{
+  static constexpr size_t smallBudget = 2 * 1024 * 1024;
+  static constexpr int width = 44, height = 36;
+  int font = -1;
+  std::unique_ptr<Face> face;
+  bool missingSvgHooks = false;
+  Tiles tiles{smallBudget};
+  std::map<unsigned, RasterStatus> failures;
+  static constexpr int unknown = -2, label = -1;
+  std::vector<int> glyphs;
+  std::shared_ptr<const Image> get(int index, const string& text);
+  RasterStatus probe();
+
+private:
+  int shape(const string&) const;
+  std::shared_ptr<const Image> tile(unsigned gid);
+};
+
 struct Workspace
 {
   Config system = configuration(), custom{nullptr, FcConfigDestroy};
@@ -235,21 +260,25 @@ struct Workspace
   size_t examples = 0;
   std::set<string> rgiExamples;
   string emojiKey;
-  bool emojiReady = false, noEmojiFace = false;
+  bool emojiReady = false, probed = false;
   std::vector<int> emojiHits;
-  Tiles emojiTiles{2 * 1024 * 1024};
+  EmojiThumbnails thumbnails;
+  struct Probe
+  {
+    size_t font;
+    string key;
+    RasterStatus status;
+  };
+  std::vector<Probe> emojiProbes;
+  void prepareEmojiFace();
   // A row references only pixels still owned by a visible frame. The tile LRU
   // remains independent of the current viewport.
   struct EmojiRow
   {
-    int first = -1, selected = -1, width = 0;
+    int first = -1, width = 0;
     std::weak_ptr<const Image> pixels;
   };
   std::vector<EmojiRow> emojiRows;
-  std::vector<int> emojiGlyphs;
-  std::unique_ptr<Face> emojiFace;
-  int emojiGlyph(int index);
-  string emojiFamily, emojiFaceId;
   void emojiGrid(Frame&, Rect);
   Analysis analysis;
   string analyzedText;
@@ -271,6 +300,7 @@ struct Workspace
   void choices(Frame&, Rect);
   FcConfig* current(const State& s);
 };
+string fileIdentity(const Font& font);
 int integer(const string& text, int lo, int hi, const string& label);
 string flatten(const Rows&);
 } // namespace explorer

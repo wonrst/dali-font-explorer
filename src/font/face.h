@@ -69,7 +69,9 @@ enum class RasterStatus
   Empty,
   Unsupported,
   Failed,
-  UnsupportedPaint
+  UnsupportedPaint,
+  MissingSvgHooks,
+  Monochrome
 };
 struct Image
 {
@@ -120,4 +122,6 @@ Image render(const Face&, const Shape&, int width, int height, const Paint&, int
              double positionScale = 1, int inset = 12);
 Image glyphImage(const Face&, unsigned gid, int width, int height, const Paint&, bool inspect = false,
                  int padding = 6);
+// Transparent premultiplied color only. An outline fallback is not a color thumbnail.
+Image colorThumbnail(const Face&, unsigned gid, int w, int h, unsigned fg, bool skipSvg);
 } // namespace explorer
