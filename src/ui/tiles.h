@@ -1,0 +1,71 @@
+// SPDX-FileCopyrightText: 2026 Bowon Ryu
+// SPDX-License-Identifier: Apache-2.0
+
+#pragma once
+#include "font/face.h"
+#include "profile.h"
+#include <list>
+
+namespace explorer
+{
+// Worker-only. Each key describes the final, opaque pixels of one sample or grid cell.
+// Grid keys live within one active face, size and axes. Family samples use the catalog generation.
+class Tiles
+{
+public:
+  using Key = std::tuple<std::string, unsigned, int, int, unsigned>;
+  explicit Tiles(size_t limit) : budget(limit) {}
+  template <typename Raster> std::shared_ptr<const Image> get(Key key, Raster raster)
+  {
+    auto it = entries.find(key);
+    if (it != entries.end())
+    {
+      order.splice(order.begin(), order, it->second.position);
+      ++profile::stats.hits;
+      return it->second.image;
+    }
+    ++profile::stats.misses;
+    auto img = std::make_shared<const Image>(raster());
+    auto size = sizeof(Image) + img->data.capacity() * sizeof(Rgba) + std::get<0>(key).capacity() +
+                sizeof(Entry) + sizeof(Key);
+    if (size > budget)
+      return img;
+    while (bytes + size > budget)
+    {
+      auto old = order.back();
+      bytes -= old->second.bytes;
+      order.pop_back();
+      entries.erase(old);
+      ++profile::stats.evictions;
+    }
+    auto item = entries.emplace(std::move(key), Entry{std::move(img), size, {}}).first;
+    order.push_front(item);
+    item->second.position = order.begin();
+    bytes += size;
+    return item->second.image;
+  }
+  void clear()
+  {
+    order.clear();
+    entries.clear();
+
+    bytes = 0;
+  }
+  size_t memory() const { return bytes; }
+  size_t count() const { return entries.size(); }
+
+private:
+  struct Entry;
+  using Store = std::map<Key, Entry>;
+  using Order = std::list<Store::iterator>;
+  struct Entry
+  {
+    std::shared_ptr<const Image> image;
+    size_t bytes;
+    Order::iterator position;
+  };
+  size_t budget, bytes = 0;
+  Store entries;
+  Order order;
+};
+} // namespace explorer

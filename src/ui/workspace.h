@@ -1,0 +1,223 @@
+// SPDX-FileCopyrightText: 2026 Bowon Ryu
+// SPDX-License-Identifier: Apache-2.0
+
+#pragma once
+#include "theme.h"
+#include "tiles.h"
+#include <array>
+#include <functional>
+#include <optional>
+#include <set>
+#include <tuple>
+
+namespace explorer
+{
+using std::string;
+using std::to_string;
+enum Page
+{
+  Fonts,
+  Fallback,
+  Unicode,
+  Shaping,
+  Configuration,
+  Settings
+};
+struct State
+{
+  Page page = Fonts;
+  std::array<int, 6> tab{};
+  unsigned refresh = 0, reload = 0;
+  std::map<string, string> input{{"text", "The quick brown fox jumps over the lazy dog."},
+                                 {"size", "32"},
+                                 {"family", "sans-serif"},
+                                 {"weight", "80"},
+                                 {"width", "100"},
+                                 {"slant", "0"},
+                                 {"compare", "default,ko-KR,ja-JP,zh-CN,zh-TW,zh-HK,en-US"},
+                                 {"fg", "202B41"},
+                                 {"bg", "FFFFFF"},
+                                 {"repeat", "2"},
+                                 {"featuresB", "liga=0,kern=0"}};
+  std::set<string> toggles{"trim", "baseline", "grid", "outline", "visible"};
+  std::map<string, int> first;
+  string fontId, configPath, file, notice, copy, choice, details;
+  int emojiIndex = 0;
+  int cp = 0x41, glyphCp = -1, gid = -1, point = 0, zoom = 100, candidate = 0, langRow = 1;
+  bool on(const string& key) const { return toggles.count(key); }
+  string& operator[](const string& key) { return input[key]; }
+  void reset(const string& key);
+  int inputDelay(const string& key) const;
+  void chooseFont(const string& id);
+  void go(Page p, int t = 0)
+  {
+    page = p;
+    tab[p] = t;
+    choice.clear();
+  }
+};
+using Action = std::function<void(State&)>;
+struct Rect
+{
+  int x, y, w, h;
+  bool operator==(const Rect& b) const { return x == b.x && y == b.y && w == b.w && h == b.h; }
+  bool contains(int a, int b) const { return a >= x && a < x + w && b >= y && b < y + h; }
+};
+struct Grid
+{
+  int columns, stride, top, rows, begin, end;
+};
+struct Plate
+{
+  Rect r;
+  unsigned color;
+  int radius;
+  bool gradient = false;
+};
+struct LabelSpec
+{
+  Rect r;
+  string value;
+  int size;
+  unsigned color;
+  bool emphasis, center;
+  bool specimen = false;
+  string family, language, axes;
+  int weight = 80, width = 100, slant = 0;
+};
+struct Field
+{
+  Rect r;
+  string key, hint;
+  bool multi;
+};
+struct Hit
+{
+  Rect r;
+  Action action;
+  string tip;
+};
+struct Scroll
+{
+  Rect r;
+  string key;
+  int maximum, count, thumbHeight;
+  int thumbY(int first) const;
+  int offsetAt(int top) const;
+};
+struct Frame
+{
+  State s;
+  Typography type;
+  profile::Stats stats;
+  int w, h;
+  std::vector<Plate> plates;
+  std::vector<LabelSpec> labels;
+  struct LabelWindow
+  {
+    int slot = 0, first = 0, count = 0;
+  } window;
+  void recycle(int first, int count, int labelsPerItem)
+  {
+    window = {int(labels.size()), first * labelsPerItem, count * labelsPerItem};
+  }
+  std::vector<Field> fields;
+  std::vector<std::pair<Rect, std::shared_ptr<const Image>>> images;
+  std::vector<Hit> hits;
+  std::vector<Scroll> scrolls;
+  double elapsed = 0;
+  void box(Rect r, unsigned color = panel, int radius = 0, bool gradient = false)
+  {
+    plates.push_back({r, color, radius, gradient});
+  }
+  LabelSpec& text(Rect r, const string& value, int size = body, unsigned color = fg, bool emphasis = false,
+                  bool center = false);
+  void hit(Rect r, Action action, string tip = {});
+  void btn(Rect r, const string& value, Action action, bool active = false, string tip = {});
+  void toggle(Rect r, const string& title, const string& key);
+  void field(Rect r, const string& key, const string& hint, bool multi = false);
+  void tabs(Rect r, const std::vector<string>& titles);
+  int scroll(Rect r, const string& key, int total, int visible);
+  Grid grid(Rect r, const string& key, int items, int minWidth, int height);
+  void row(Rect r, int pos, const string& title, const string& value, int titleWidth, bool expand = true);
+  void rows(Rect r, const string& key, const Rows&, int titleWidth = 115);
+  void inspect(Rect r, const string& title, const string& value);
+  void image(Rect r, Image img) { images.emplace_back(r, std::make_shared<const Image>(std::move(img))); }
+  void preview(Rect r, const string& family, int weight, int width, int slant, const Paint& paint);
+  int size();
+  Paint paint();
+  Params params();
+};
+struct Workspace
+{
+  Config system = configuration(), custom{nullptr, FcConfigDestroy};
+  string customPath;
+  Catalog catalog{system.get()};
+  Typography type = theme::resolve(catalog);
+  unsigned generation = 0, configurationVersion = 0;
+  std::map<string, Font> extra;
+  std::vector<int> families, counts;
+  size_t matchCount = 0;
+  string filterKey;
+  Tiles gridTiles{4 * 1024 * 1024}, samples{1024 * 1024};
+  // Reuse the current preview during family scrolling without keeping off-page textures alive.
+  struct Preview
+  {
+    std::weak_ptr<const Image> image;
+    std::tuple<int, int, int, unsigned, unsigned, bool, bool> key;
+    string text, language;
+    size_t glyphs = 0;
+    int missing = 0;
+    bool clipped = false;
+  } preview;
+  struct Shaped
+  {
+    string key, text, sequence;
+    Shape result;
+    std::vector<unsigned> boundaries;
+  } shaped;
+  void refresh(State& s);
+  std::unique_ptr<Face> active;
+  std::vector<Cell> cells;
+  Rows info;
+  string faceKey, searchKey;
+  std::vector<Cell> filtered;
+  // One immutable strike and its outline, shared across grid scrolls on the active face.
+  std::tuple<int, int, int, unsigned, unsigned, bool, bool> inspectionKey;
+  std::shared_ptr<const Image> inspection;
+  int selectedGid = -1;
+  Rows glyphInfo;
+  int mappedPoint = -1;
+  icu::UnicodeSet unicodeResults;
+  string unicodeKey;
+  std::vector<string> emoji;
+  string emojiKey;
+  bool emojiReady = false;
+  std::vector<int> emojiHits;
+  Tiles emojiTiles{2 * 1024 * 1024};
+  std::unique_ptr<Face> emojiFace;
+  string emojiFamily, emojiFaceId;
+  void emojiGrid(Frame&, Rect);
+  Analysis analysis;
+  string analyzedText;
+  string matchKey;
+  Match matched;
+  std::map<string, std::shared_ptr<const Match>> comparisons;
+  size_t comparisonBytes = 0;
+  std::map<string, std::vector<string>> files;
+  void compare(Frame&, Rect, const Request&, bool configs);
+  Font selectedFont(const State& s);
+  Face& face(const Font& font, int size, const string& axes);
+  Frame build(State state, int width, int height);
+  void fonts(Frame&, Rect, const Font&);
+  void glyphs(Frame&, Rect, const Font&, Face&);
+  void fallback(Frame&, Rect);
+  void unicode(Frame&, Rect);
+  void shaping(Frame&, Rect, const Font&);
+  void config(Frame&, Rect);
+  void choices(Frame&, Rect);
+  FcConfig* current(const State& s);
+};
+int integer(const string& text, int lo, int hi, const string& label);
+string flatten(const Rows&);
+} // namespace explorer

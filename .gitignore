@@ -1,0 +1,53 @@
+# Out-of-source builds
+/build/
+/build-*/
+/cmake-build-*/
+
+# CMake, Make, Ninja and CTest in the source directory
+/CMakeCache.txt
+/CMakeFiles/
+/cmake_install.cmake
+/Makefile
+/CTestTestfile.cmake
+/DartConfiguration.tcl
+/Testing/
+/compile_commands.json
+/CMakeUserPresets.json
+/build.ninja
+/.ninja_deps
+/.ninja_log
+/rules.ninja
+
+# In-source application, tests and benchmarks
+/dali-font-explorer
+/workspace-tests
+/backend-tests
+/scalability-tests
+/hb-test
+/match-test
+/explorer-scale
+/explorer-performance
+*.o
+*.a
+*.so
+*.so.*
+
+# Local logs and profiling
+*.log
+*.profraw
+*.profdata
+/gmon.out
+/perf.data
+/perf.data.old
+/heaptrack.*.gz
+/heaptrack.*.zst
+/callgrind.out.*
+/massif.out.*
+
+# Local editor state
+/.idea/
+/.vscode/
+*.user
+*.swp
+*.swo
+*~
