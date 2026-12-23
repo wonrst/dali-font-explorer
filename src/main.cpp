@@ -183,7 +183,7 @@ class App : public ConnectionTracker
   Worker worker;
   float scale = 1;
   int width = 0, height = 0, mx = 0, my = 0;
-  bool resized = false;
+  bool resized = false, correctSize = false;
   bool painting = false, dirty = false, waiting = false;
   Clock::time_point due, hoverAt;
   string hover;
@@ -475,7 +475,8 @@ void main(){
           inspector = CanvasView::New(Vector2(image->inspection->width, image->inspection->height));
           inspector.SetSensitive(false);
           inspector.SetRasterizationRequestManually(true);
-          inspector.SetSynchronousLoading(false);
+          // Present the guides in the same frame as the selected glyph bitmap.
+          inspector.SetSynchronousLoading(true);
           overlay.Add(inspector);
         }
         if (changed)
@@ -811,6 +812,14 @@ void main(){
   }
   bool tick()
   {
+    // SetPositionSize can synchronously emit ResizedSignal. Let its handler return first.
+    if (std::exchange(correctSize, false))
+    {
+      auto rect = win.GetPositionSize();
+      rect.width = std::max(1100, width);
+      rect.height = std::max(740, height);
+      win.SetPositionSize(rect);
+    }
     if (pendingCounts)
     {
       counts();
@@ -1066,14 +1075,8 @@ void main(){
     if (size.GetWidth() && size.GetHeight())
     {
       // Some window backends ignore the minimum-size hint.
-      if ((size.GetWidth() < 1100 || size.GetHeight() < 740) &&
-          (width != size.GetWidth() || height != size.GetHeight()))
-      {
-        auto rect = win.GetPositionSize();
-        rect.width = std::max<int>(1100, size.GetWidth());
-        rect.height = std::max<int>(740, size.GetHeight());
-        win.SetPositionSize(rect);
-      }
+      if (width != size.GetWidth() || height != size.GetHeight())
+        correctSize = size.GetWidth() < 1100 || size.GetHeight() < 740;
       width = size.GetWidth();
       height = size.GetHeight();
       schedule(45);
